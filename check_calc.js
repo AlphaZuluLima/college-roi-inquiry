@@ -167,6 +167,22 @@ for (const [label, args, perYear, total] of [
     `year 0 $${Math.round(hs0)} · year 20 $${Math.round(hs20)}`);
 }
 
+// Verdict: NPV as a multiple of the present-value full cost (loans + forgone HS wages).
+{
+  const base = { schoolId: "university-of-virginia-main-campus", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
+  for (const [prog, expected] of [["computer-science", "strong"], ["liberal-arts", null], ["music", null]]) {
+    const r = C.computeROI({ ...base, programId: prog });
+    const want = r.npv <= 0 ? "negative" : r.npvMultiple >= 3 ? "strong" : r.npvMultiple >= 1 ? "moderate" : "marginal";
+    check(`Verdict follows NPV multiple (${prog})`, r.verdict === want && (expected == null || r.verdict === expected),
+      `NPV $${Math.round(r.npv / 1000)}k / cost $${Math.round(r.pvCost / 1000)}k = ${r.npvMultiple.toFixed(2)}× → ${r.verdict}`);
+  }
+  const r = C.computeROI({ ...base, programId: "computer-science" });
+  const d = (y) => Math.pow(1.03, y);
+  const pv = r.series.reduce((a, s) => a + s.degreeExpense / d(s.year) + (s.year < 4 ? (s.hsIncome - s.hsExpense) / d(s.year) : 0), 0);
+  check("pvCost = PV(loan payments) + PV(forgone HS wages net of living costs)", close(pv, r.pvCost),
+    `$${Math.round(r.pvCost)}`);
+}
+
 // #8: PSLF (income-based) payments are not deflated.
 {
   const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",

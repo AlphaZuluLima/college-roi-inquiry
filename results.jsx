@@ -44,14 +44,20 @@ function VerdictCard({ result }) {
     strong:   { kicker: "STRONG ROI", line: "This degree pays off many times over.", tone: "pos" },
     moderate: { kicker: "POSITIVE ROI", line: "Earnings comfortably exceed the cost.", tone: "pos" },
     marginal: { kicker: "MARGINAL ROI", line: "The math works out, but barely.", tone: "warn" },
-    negative: { kicker: "NEGATIVE ROI", line: "The investment doesn't pay back over a working life.", tone: "neg" },
+    negative: { kicker: "NEGATIVE ROI", line: "Accounting for timing, the payoff doesn't cover the cost.", tone: "neg" },
   })[v] || { kicker: "ROI UNKNOWN", line: "Not enough data to determine the payoff.", tone: "warn" };
+  const m = r.npvMultiple;
+  const basis = r.npv == null ? null
+    : `Present-value gain ${r.npv >= 0 ? "+" : "−"}${fmt$(Math.abs(r.npv))}` +
+      (Number.isFinite(m) ? ` = ${m.toFixed(1)}× the full cost` : "") +
+      ` (loans + wages forgone in school), at a ${fmtPct(r.discountRate, 1)} discount rate.`;
   return (
     <div className={"verdict v-" + v}>
       <div className="verdict-mark">
         <span className={"verdict-kicker " + txt.tone}>{txt.kicker}</span>
         {r.pslf && <span className="pslf-badge">PSLF</span>}
         <span className="verdict-line">{txt.line}</span>
+        {basis && <span className="verdict-basis">{basis}</span>}
       </div>
       <div className="verdict-grid">
         <div>

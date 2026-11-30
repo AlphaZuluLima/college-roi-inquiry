@@ -272,21 +272,37 @@
     const lifetimeHs     = last.hsNet;
     const netRoi         = lifetimeDegree - lifetimeHs;
 
-    let npv = 0;
-    for (const s of series)
-      npv += ((s.degreeIncome - s.degreeExpense) - (s.hsIncome - s.hsExpense)) / Math.pow(1 + discount, s.year);
+    // NPV of the degree vs. HS-only, and the present value of the degree's full cost: the loan
+    // payments plus the HS wages given up during school (net of the living costs both paths pay).
+    let npv = 0, pvCost = 0;
+    for (const s of series) {
+      const df = Math.pow(1 + discount, s.year);
+      npv += ((s.degreeIncome - s.degreeExpense) - (s.hsIncome - s.hsExpense)) / df;
+      pvCost += (s.degreeExpense + (s.year < yearsCount ? s.hsIncome - s.hsExpense : 0)) / df;
+    }
 
+    // Verdict: present-value gain as a multiple of the present-value full cost, so timing counts
+    // (a dollar at 60 isn't a loan dollar at 23) and cheap and expensive programs are judged on
+    // the same scale. Thresholds match the verdict wording:
+    //   strong   — gain ≥ 3× cost ("pays off many times over": total return ≥ 4× what it cost)
+    //   moderate — gain ≥ 1× cost ("comfortably exceed": at least doubles the money)
+    //   marginal — gain > 0 but less than the cost ("works out, but barely")
+    //   negative — NPV ≤ 0
+    // Calibrated on every school × offered program in the dataset (in-state, out-of-state, and
+    // $48–75k aid; 3% discount): 4-year median ≈ 3.9×. By median: music and fine arts negative,
+    // psychology and social work marginal, liberal arts moderate, STEM/business/trades strong.
+    const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
-    if (netRoi > 800000 && (beatHsYear ?? 99) - yearsCount <= 10) verdict = "strong";
-    else if (netRoi > 250000) verdict = "moderate";
-    else if (netRoi > 0) verdict = "marginal";
-    else verdict = "negative";
+    if (npv <= 0) verdict = "negative";
+    else if (npvMultiple >= 3) verdict = "strong";
+    else if (npvMultiple >= 1) verdict = "moderate";
+    else verdict = "marginal";
 
     return {
       series, costRecoveryYear, beatHsYear,
       lifetimeDegree, lifetimeHs, lifetimeInvest: last.investAlt, netRoi,
       lifetimeEarningsGross: series.reduce((a, s) => a + s.degreeIncome, 0),
-      npv, verdict, totalRepaidReal,
+      npv, pvCost, npvMultiple, discountRate: discount, verdict, totalRepaidReal,
     };
   }
 
