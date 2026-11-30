@@ -102,7 +102,9 @@
 
     const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
 
-    // Simplified model: treats the full net cost as a single lump loan taken at graduation.
+    // "Borrow everything" model: the full net cost (after AOTC) is financed as a single lump loan
+    // taken at graduation, so the student has no out-of-pocket cost during school — the degree's
+    // cost enters the cash-flow series only as loan payments after graduation.
     // In practice, students borrow incrementally and subsidized loans defer interest while in school.
     const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
     const loanTerm = Number(opts.loanTerm) || 10;
@@ -171,7 +173,8 @@
     let cumDegreeNet = 0;
     let cumHsNet = 0;
     let cumInvestAlt = 0;
-    let costRecoveryYear = null; // when cumDegreeNet >= 0 (costs recovered, not yet HS crossover)
+    let cumDegreeIncome = 0;
+    let costRecoveryYear = null; // when cumulative earnings cover everything repaid on the loan
     let beatHsYear = null;      // when cumDegreeNet >= cumHsNet (degree outearns HS path)
     let workYear = 0;
 
@@ -180,10 +183,8 @@
       let degreeExpense = 0;
       let hsIncome = hsAnnual(y);
 
-      if (y < yearsCount) {
-        const yearAotc = y < 5 ? aotcAnnual : 0;
-        degreeExpense = Math.max(0, yearly.net - yearAotc);
-      } else {
+      // School years: no income and no out-of-pocket cost (everything is borrowed).
+      if (y >= yearsCount) {
         degreeIncome = expectedAnnual(workYear);
         if (workYear < activeLoanTerm) {
           degreeExpense = monthlyPay * 12;
@@ -192,15 +193,13 @@
       }
 
       cumDegreeNet += (degreeIncome - degreeExpense);
+      cumDegreeIncome += degreeIncome;
       cumHsNet += hsIncome;
 
-      if (y < yearsCount) {
-        cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + yearly.net;
-      } else {
-        cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN);
-      }
+      // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
+      cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
 
-      if (costRecoveryYear === null && y >= yearsCount && cumDegreeNet >= 0) costRecoveryYear = y;
+      if (costRecoveryYear === null && y >= yearsCount && cumDegreeIncome >= totalAllIn) costRecoveryYear = y;
       if (beatHsYear === null && cumDegreeNet >= cumHsNet && y >= yearsCount) beatHsYear = y;
 
       series.push({
@@ -306,30 +305,28 @@
 
     const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr);
 
+    // "Borrow everything" model (same as computeROI): both phases are financed by one loan
+    // repaid after graduation, so school years carry no out-of-pocket cost.
     const series = [];
-    let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0;
+    let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0, cumDegreeIncome = 0;
     let costRecoveryYear = null, beatHsYear = null, workYear = 0;
 
     for (let y = 0; y < HORIZON_YEARS; y++) {
       let degreeIncome = 0, degreeExpense = 0;
       const hsIncome = hsAnnual(y);
 
-      if (y < 2) {
-        degreeExpense = ccYearly.net;
-        cumInvestAlt  = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + ccYearly.net;
-      } else if (y < 4) {
-        degreeExpense = univYearly.net;
-        cumInvestAlt  = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + univYearly.net;
-      } else {
+      if (y >= 4) {
         degreeIncome = expectedAnnual(workYear);
         if (workYear < loanTerm) degreeExpense = monthlyPay * 12;
         workYear++;
-        cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN);
       }
 
-      cumDegreeNet += (degreeIncome - degreeExpense);
-      cumHsNet     += hsIncome;
-      if (costRecoveryYear === null && y >= 4 && cumDegreeNet >= 0) costRecoveryYear = y;
+      cumDegreeNet    += (degreeIncome - degreeExpense);
+      cumDegreeIncome += degreeIncome;
+      cumHsNet        += hsIncome;
+      // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
+      cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
+      if (costRecoveryYear === null && y >= 4 && cumDegreeIncome >= totalAllIn) costRecoveryYear = y;
       if (beatHsYear    === null && y >= 4 && cumDegreeNet >= cumHsNet) beatHsYear = y;
 
       series.push({
