@@ -27,20 +27,21 @@ function App() {
     aidTouched: false,
     loanTerm: 10,
     loanRate: 0.0639,
+    finishChance: null,
   });
   const [compareOn, setCompareOn] = mUseState(false);
   const [inputsB, setInputsB] = mUseState({
     schoolId: "university-of-virginia-main-campus", programId: "computer-science",
     residency: "in", years: 4, living: "on-campus", livingExpenses: 0,
     aid: 0, aidTouched: false,
-    loanTerm: 10, loanRate: 0.0639,
+    loanTerm: 10, loanRate: 0.0639, finishChance: null,
   });
   const [pathwayInputs, setPathwayInputs] = mUseState(() => {
     return {
       ccId: DEFAULT_CC, univId: DEFAULT_UNIV, programId: "liberal-arts",
       residencyCC: "in",   livingCC: "with-parents", livingExpensesCC:   0, aidCC:   0, aidCCTouched:   false,
       residencyUniv: "in", livingUniv: "on-campus",  livingExpensesUniv: 0, aidUniv: 0, aidUnivTouched: false,
-      loanTerm: 10, loanRate: 0.0639,
+      loanTerm: 10, loanRate: 0.0639, finishChance: null,
     };
   });
 
@@ -342,6 +343,7 @@ function CompareTable({ a, b }) {
     { lbl: "Starting salary", val: r => fmt$(r.salStart), better: "higher" },
     { lbl: "Mid-career salary", val: r => fmt$(r.salMid), better: "higher" },
     { lbl: "Loan paid off", val: r => r.loanPaidOffAge != null ? `Age ${r.loanPaidOffAge}` : "No loan", better: "lower" },
+    { lbl: "Chance of finishing", val: r => fmtPct(r.finishChance), better: "higher" },
     { lbl: "Net lifetime gain (vs HS)", val: r => fmt$(r.netRoi), better: "higher" },
   ];
   function which(row) {
@@ -351,6 +353,7 @@ function CompareTable({ a, b }) {
       row.lbl.includes("Starting")   ? r.salStart :
       row.lbl.includes("Mid")        ? r.salMid :
       row.lbl.includes("Loan paid")   ? (r.loanPaidOffAge ?? 999) :
+      row.lbl.includes("Chance")      ? r.finishChance :
       r.netRoi;
     const ra = get(a), rb = get(b);
     if (row.better === "higher") return ra > rb ? "a" : rb > ra ? "b" : null;

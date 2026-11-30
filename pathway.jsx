@@ -168,6 +168,9 @@ function PathwayPanel({
             onChange={v => setInput("loanRate", v === "" ? "" : v / 100)}
             suffix="%" step={0.1} />
         </Field>
+        <FinishChanceField value={inputs.finishChance} onChange={(v) => setInput("finishChance", v)}
+          defaultChance={window.ROI_CALC.default2plus2FinishChance()}
+          defaultLabel="national transfer-and-finish rate" />
       </div>
 
       <PslfToggle pslf={pslf} onPslfChange={onPslfChange} />

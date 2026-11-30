@@ -29,16 +29,16 @@ function summarize(label, r) {
 const results = [
   summarize("computeROI: UVA CS, in-state, on-campus", C.computeROI({
     schoolId: "university-of-virginia-main-campus", programId: "computer-science",
-    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639,
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639, finishChance: 1,
   })),
   summarize("computeROI: UVA liberal arts, bracket 1 (AOTC)", C.computeROI({
     schoolId: "university-of-virginia-main-campus", programId: "liberal-arts",
-    residency: "in", years: 4, living: "on-campus", aid: 0, incomeBracket: 1, loanTerm: 10, loanRate: 0.0639,
+    residency: "in", years: 4, living: "on-campus", aid: 0, incomeBracket: 1, loanTerm: 10, loanRate: 0.0639, finishChance: 1,
   })),
   summarize("compute2plus2: CC → UVA CS", C.compute2plus2({
     ccId: W.ROI_DATA.SCHOOLS.find(s => s.type === "Public 2-yr").id,
     univId: "university-of-virginia-main-campus", programId: "computer-science",
-    loanTerm: 10, loanRate: 0.0639,
+    loanTerm: 10, loanRate: 0.0639, finishChance: 1,
   })),
 ];
 function check(label, ok, detail) {
@@ -167,9 +167,10 @@ for (const [label, args, perYear, total] of [
     `year 0 $${Math.round(hs0)} · year 20 $${Math.round(hs20)}`);
 }
 
+// (Mechanics checks above and below pin finishChance: 1 — a single finishing outcome.)
 // Verdict: NPV as a multiple of the present-value full cost (loans + forgone HS wages).
 {
-  const base = { schoolId: "university-of-virginia-main-campus", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
+  const base = { schoolId: "university-of-virginia-main-campus", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639, finishChance: 1 };
   for (const [prog, expected] of [["computer-science", "strong"], ["liberal-arts", null], ["music", null]]) {
     const r = C.computeROI({ ...base, programId: prog });
     const want = r.npv <= 0 ? "negative" : r.npvMultiple >= 3 ? "strong" : r.npvMultiple >= 1 ? "moderate" : "marginal";
@@ -204,10 +205,51 @@ for (const [label, args, perYear, total] of [
   check("Late-20s → late-50s growth within researched ×2.0–2.5 (UVA Economics)", ratio >= 2.0 && ratio <= 2.5, `×${ratio.toFixed(2)}`);
 }
 
+// Completion risk: results are the probability-weighted average of finishing and leaving.
+{
+  const R = W.ROI_DATA;
+  const gmuOpts = { schoolId: "george-mason-university", programId: "economics", residency: "in", years: 4,
+    living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
+  const gmu = C.computeROI(gmuOpts);
+  check("Default chance = school completion rate (GMU 68%)",
+    close(gmu.finishChance, C.getSchool("george-mason-university").grad_rate) && gmu.finishChanceSource === "school",
+    `${gmu.finishChance} (${gmu.finishChanceSource})`);
+  check("Expected result = weighted average of finishing and leaving",
+    close(gmu.netRoi, gmu.finishChance * gmu.ifFinish.netRoi + (1 - gmu.finishChance) * gmu.ifLeave.netRoi) &&
+    close(gmu.npv, gmu.finishChance * gmu.ifFinish.npv + (1 - gmu.finishChance) * gmu.ifLeave.npv),
+    `${Math.round(gmu.finishChance * 100)}% × ${Math.round(gmu.ifFinish.netRoi / 1000)}k + ${Math.round((1 - gmu.finishChance) * 100)}% × ${Math.round(gmu.ifLeave.netRoi / 1000)}k = ${Math.round(gmu.netRoi / 1000)}k`);
+  check("Leavers attend 1–2 years on average (4-year program)",
+    gmu.ifLeave.avgYears >= 1 && gmu.ifLeave.avgYears <= 2, `avg ${gmu.ifLeave.avgYears.toFixed(2)} yrs`);
+  const sure = C.computeROI({ ...gmuOpts, finishChance: 1 });
+  const never = C.computeROI({ ...gmuOpts, finishChance: 0 });
+  const over = C.computeROI({ ...gmuOpts, finishChance: 0.9 });
+  check("Override: 100% = finish-only result, 0% = leave-only result",
+    close(sure.netRoi, gmu.ifFinish.netRoi) && close(never.netRoi, gmu.ifLeave.netRoi) && over.finishChanceSource === "override",
+    `100%: ${Math.round(sure.netRoi / 1000)}k · 0%: ${Math.round(never.netRoi / 1000)}k · 90%: ${Math.round(over.netRoi / 1000)}k`);
+  // Leavers keep BLS's ~10% some-college pay premium, so they can land slightly above never
+  // enrolling — but far below finishing.
+  check("Leaving without a degree is far worse than finishing",
+    gmu.ifLeave.npv < 0.1 * gmu.ifFinish.npv, `PV if leave ${Math.round(gmu.ifLeave.npv / 1000)}k vs finish ${Math.round(gmu.ifFinish.npv / 1000)}k`);
+  check("Some-college pay = HS pay × BLS ratio (1,020/930), at the some-college employment rate",
+    close(C.someCollegeIncome(10) / (C.salaryAtYear(R.HS_GRAD_SALARY_START, R.HS_GRAD_SALARY_MID, R.HS_GRAD_GROWTH, 10) * R.EMPLOY_RATE.hs),
+          (1020 / 930) * R.EMPLOY_RATE.someCollege / R.EMPLOY_RATE.hs));
+
+  const p22 = C.compute2plus2({ ccId: "northern-virginia-community-college", univId: "university-of-virginia-main-campus",
+    programId: "economics", loanTerm: 10, loanRate: 0.0639 });
+  check("2+2 default chance = 33% transfer × 48% finish (CCRC)",
+    close(p22.finishChance, 0.33 * 0.48) && p22.finishChanceSource === "transfer", `${(p22.finishChance * 100).toFixed(1)}%`);
+  check("2+2 expected result = weighted average",
+    close(p22.netRoi, p22.finishChance * p22.ifFinish.netRoi + (1 - p22.finishChance) * p22.ifLeave.netRoi),
+    `leavers avg ${p22.ifLeave.avgYears.toFixed(2)} yrs`);
+  const p22sure = C.compute2plus2({ ccId: "northern-virginia-community-college", univId: "university-of-virginia-main-campus",
+    programId: "economics", loanTerm: 10, loanRate: 0.0639, finishChance: 1 });
+  check("2+2 override 100% = finish-only result", close(p22sure.netRoi, p22.ifFinish.netRoi));
+}
+
 // #8: PSLF (income-based) payments are not deflated.
 {
   const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
-    residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanTerm: 10, loanRate: 0.0639 });
+    residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanTerm: 10, loanRate: 0.0639, finishChance: 1 });
   const pay = p.series.slice(4, 14).map(s => s.degreeExpense);
   check("PSLF payments stay flat in real terms", pay.every(v => close(v, p.monthlyPay * 12)),
     `$${Math.round(pay[0])}/yr in year 1 and year 10`);
@@ -216,7 +258,7 @@ for (const [label, args, perYear, total] of [
 // #9: the HS-only worker pays the same living costs as the student during the school years.
 for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with parents ($3,000/yr)"]]) {
   const r = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "liberal-arts",
-    residency: "in", years: 4, living, livingExpenses: 3000, aid: 0, loanTerm: 10, loanRate: 0.0639 });
+    residency: "in", years: 4, living, livingExpenses: 3000, aid: 0, loanTerm: 10, loanRate: 0.0639, finishChance: 1 });
   const hsLiving = r.series.slice(0, 4).map(s => s.hsExpense);
   const after = r.series.slice(4).every(s => s.hsExpense === 0);
   check(`HS path pays same living costs in school years (${desc})`,
@@ -225,7 +267,7 @@ for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with
 }
 {
   const p = C.compute2plus2({ ccId, univId: "university-of-virginia-main-campus", programId: "computer-science",
-    livingCC: "with-parents", livingExpensesCC: 2000, livingUniv: "on-campus", loanTerm: 10, loanRate: 0.0639 });
+    livingCC: "with-parents", livingExpensesCC: 2000, livingUniv: "on-campus", loanTerm: 10, loanRate: 0.0639, finishChance: 1 });
   const hs = p.series.slice(0, 4).map(s => s.hsExpense);
   check("2+2: HS living costs follow each phase", close(hs[0], 2000) && close(hs[1], 2000) &&
     close(hs[2], p.univYearly.roomBoard) && close(hs[3], p.univYearly.roomBoard),

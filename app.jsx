@@ -322,10 +322,28 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
             onChange={(v) => setInput("loanRate", v === "" ? "" : v / 100)}
             suffix="%" step={0.1} />
         </Field>
+        <FinishChanceField value={inputs.finishChance} onChange={(v) => setInput("finishChance", v)}
+          defaultChance={school ? window.ROI_CALC.defaultFinishChance(school) : null}
+          defaultLabel="school's completion rate" />
       </div>
 
       <PslfToggle pslf={pslf} onPslfChange={onPslfChange} />
     </div>
+  );
+}
+
+// "My chance of finishing": blank = the default (school completion rate, or the national 2+2
+// transfer-and-finish rate); a number overrides it. Stored as 0–1, or null for the default.
+function FinishChanceField({ value, onChange, defaultChance, defaultLabel }) {
+  const dflt = Math.round((defaultChance ?? 0) * 100);
+  return (
+    <Field label={<span>My chance of finishing <Info source={D.SOURCES.completion}
+      detail={`Leave blank to use ${defaultLabel} (${dflt}%). Results average finishing with leaving early — repaying what you borrowed and earning "some college, no degree" pay. Enter your own odds if you expect to do better or worse than the typical student.`} /></span>}>
+      <NumInput
+        value={value == null ? "" : Math.round(value * 1000) / 10}
+        onChange={(v) => onChange(v === "" ? null : Math.min(100, Math.max(0, v)) / 100)}
+        placeholder={`${dflt}`} suffix="%" step={5} />
+    </Field>
   );
 }
 
@@ -357,13 +375,13 @@ function Segment({ value, onChange, options }) {
   );
 }
 
-function NumInput({ value, onChange, prefix, suffix, step = 1, sublabel }) {
+function NumInput({ value, onChange, prefix, suffix, step = 1, sublabel, placeholder }) {
   return (
     <div className="numinp-wrap">
       {sublabel && <span className="numinp-sublabel">{sublabel}</span>}
       <div className="numinp">
         {prefix && <span className="numinp-pre">{prefix}</span>}
-        <input type="number" value={value} step={step}
+        <input type="number" value={value} step={step} placeholder={placeholder}
                onChange={(e) => {
                  const raw = e.target.value;
                  onChange(raw === "" ? "" : Number(raw));
@@ -374,4 +392,4 @@ function NumInput({ value, onChange, prefix, suffix, step = 1, sublabel }) {
   );
 }
 
-Object.assign(window, { Combobox, Info, HeroStat, InputsPanel, PslfToggle, Field, Segment, NumInput, IncomeSel, TWEAK_DEFAULTS });
+Object.assign(window, { Combobox, Info, HeroStat, InputsPanel, PslfToggle, FinishChanceField, Field, Segment, NumInput, IncomeSel, TWEAK_DEFAULTS });

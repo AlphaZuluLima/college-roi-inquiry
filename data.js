@@ -10496,6 +10496,7 @@ const SCHOOL_MULT = {
 const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
   netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"2022–23 academic year (latest.cost.net_price.*; Title IV recipients only)", released:"Fall 2024", cadence:"Annual (fall release)" },
+  completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"2024", cadence:"Annual" },
   loanRate:   { src:"Federal Student Aid",                            vintage:"2025–26 award year",            released:"July 2025",   cadence:"Annual (July 1)" },
@@ -10520,7 +10521,7 @@ const INFLATION            = 0.025;
 // HS diploma 4.2%, associate's 2.8%, bachelor's 2.5% unemployed. The same measure for every
 // path keeps the comparison apples-to-apples; the salary figures are medians for people who
 // work, so this is the only employment adjustment.
-const EMPLOY_RATE = { hs: 0.958, associate: 0.972, bachelor: 0.975 };
+const EMPLOY_RATE = { hs: 0.958, someCollege: 0.962, associate: 0.972, bachelor: 0.975 };
 // Long-run real salary growth for degree holders, after the start → mid-career climb (work
 // years 0–10, which comes from the salary data):
 //   • work years 10–30: the program's growth rate, capped at MIDCAREER_GROWTH_CAP;
@@ -10532,6 +10533,17 @@ const EMPLOY_RATE = { hs: 0.958, associate: 0.972, bachelor: 0.975 };
 // roughly ×2.0–2.5 for an individual from late 20s to late 50s. These settings give ×2.1 for a
 // typical program (e.g. UVA Economics), the conservative end of that range; uncapped program
 // rates (up to 3.4%) gave ×3.0.
+// Completion risk (see calc.js):
+//   • Leaving without a degree: BLS "Education pays, 2024" (age 25+, full-time) — some college,
+//     no degree $1,020/wk vs. HS diploma $930/wk; unemployment 3.8% vs. 4.2%.
+//   • 2+2 default: CCRC/Aspen "Tracking Transfer" (Feb 2024) — about a third (33%) of
+//     community-college starters transfer to a four-year school; 48% of those earn a bachelor's
+//     within six years of CC entry (16% of all starters).
+//   • FALLBACK_GRAD_RATE matches the fallback fetch_all_states.py uses when Scorecard has no rate.
+const SOME_COLLEGE_EARNINGS_RATIO = 1020 / 930;
+const CC_TRANSFER_RATE        = 0.33;
+const TRANSFER_BACHELOR_RATE  = 0.48;
+const FALLBACK_GRAD_RATE      = 0.50;
 const MIDCAREER_GROWTH_CAP = 0.02;
 const LATE_CAREER_START    = 30;   // work years after graduation
 const LATE_CAREER_GROWTH   = 0.01;
@@ -10540,4 +10552,5 @@ window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
   FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
-  MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH };
+  MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH,
+  SOME_COLLEGE_EARNINGS_RATIO, CC_TRANSFER_RATE, TRANSFER_BACHELOR_RATE, FALLBACK_GRAD_RATE };

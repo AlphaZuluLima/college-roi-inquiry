@@ -222,50 +222,75 @@
     };
   }
 
-  // Cash-flow series. "Borrow everything" model: the full net cost is financed as one lump loan
-  // taken at graduation, so school years carry no income and no out-of-pocket cost — the degree's
-  // cost enters only as loan payments after graduation. (In practice, students borrow
-  // incrementally and subsidized loans defer interest while in school.)
+  // Cash flows for one outcome (finish, or leave without a degree). "Borrow everything" model:
+  // the net cost of the years attended is financed as one lump loan taken when the student
+  // leaves school, so school years carry no income and no out-of-pocket cost — the cost enters
+  // only as loan payments afterwards. (In practice, students borrow incrementally and
+  // subsidized loans defer interest while in school.)
   //
-  // Everything in the series is in constant (real) dollars:
+  // Everything is in constant (real) dollars:
   //   • Fixed nominal loan payments (standard plan) are deflated by INFLATION, measured from
-  //     graduation to the middle of each payment year. Income-based (PSLF/IBR) payments track
+  //     leaving school to the middle of each payment year. Income-based (PSLF/IBR) payments track
   //     income and are left as-is.
-  //   • Living costs: during the degree's school years the HS-only worker pays the same room and
-  //     board / living costs as the student (hsLivingCost(y)), out of wages — the student's are
-  //     financed by the loan. After school, neither path deducts living costs (both are gross
-  //     income), so living costs only count where they actually differ.
-  function buildSeries({ yearsCount, expectedAnnual, monthlyPay, termYears, fixedNominal, hsLivingCost, phaseOf, discount }) {
-    // HS earnings get the same kind of employment discount as the degree path (see employmentRate).
-    const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr) * D.EMPLOY_RATE.hs;
-    const realPayment = (workYear) => fixedNominal
-      ? (monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
-      : monthlyPay * 12;
+  //   • Living costs: during the school years the HS-only worker pays the same room and board /
+  //     living costs as the student (hsLivingCost(y)), out of wages — the student's are financed
+  //     by the loan. After school, neither path deducts living costs (both are gross income), so
+  //     living costs only count where they actually differ.
+  //   • `forgone` = the HS wages (net of those living costs) given up in each school year; it is
+  //     part of the degree's full cost for the verdict.
+  // incomeAt(y, workYear): earnings in calendar year y (age 18 + y); workYear = years since leaving.
+  function pathFlows({ schoolYears, incomeAt, loan, hsLivingCost }) {
+    const realPayment = (workYear) => loan.fixedNominal
+      ? (loan.monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
+      : loan.monthlyPay * 12;
     let totalRepaidReal = 0;
-    for (let k = 0; k < termYears; k++) totalRepaidReal += realPayment(k);
+    for (let k = 0; k < loan.termYears; k++) totalRepaidReal += realPayment(k);
 
+    const flows = [];
+    for (let y = 0; y < HORIZON_YEARS; y++) {
+      const hsIncome  = hsAnnual(y);
+      const inSchool  = y < schoolYears;
+      const hsExpense = inSchool ? (hsLivingCost(y) || 0) : 0;
+      let degreeIncome = 0, degreeExpense = 0;
+      if (!inSchool) {
+        const workYear = y - schoolYears;
+        degreeIncome = incomeAt(y, workYear);
+        if (workYear < loan.termYears) degreeExpense = realPayment(workYear);
+      }
+      flows.push({ degreeIncome, degreeExpense, hsIncome, hsExpense, forgone: inSchool ? hsIncome - hsExpense : 0 });
+    }
+    return { flows, totalRepaidReal };
+  }
+
+  // Probability-weighted average of outcomes. Every quantity downstream (cumulative totals, NPV,
+  // full cost) is linear in the yearly flows, so blending flows gives the expected values.
+  function blendPaths(paths) {
+    const live = paths.filter(p => p.p > 0);
+    const total = live.reduce((a, p) => a + p.p, 0) || 1;
+    const keys = ["degreeIncome", "degreeExpense", "hsIncome", "hsExpense", "forgone"];
+    const flows = live[0].flows.map((_, y) => {
+      const f = {};
+      for (const k of keys) f[k] = live.reduce((a, p) => a + p.p * p.flows[y][k], 0) / total;
+      return f;
+    });
+    const totalRepaidReal = live.reduce((a, p) => a + p.p * p.totalRepaidReal, 0) / total;
+    return { flows, totalRepaidReal };
+  }
+
+  // Cumulative series, lifetime totals, NPV and verdict from (possibly blended) yearly flows.
+  // yearsCount = the finishing student's years in school (for chart phases and break-even).
+  function summarize({ flows, totalRepaidReal, yearsCount, phaseOf, discount }) {
     const series = [];
     let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0, cumDegreeIncome = 0;
     let costRecoveryYear = null; // when cumulative earnings cover everything repaid on the loan
     let beatHsYear = null;       // when cumDegreeNet >= cumHsNet (degree outearns HS path)
-    let workYear = 0;
 
-    for (let y = 0; y < HORIZON_YEARS; y++) {
-      let degreeIncome = 0, degreeExpense = 0;
-      const hsIncome  = hsAnnual(y);
-      const hsExpense = y < yearsCount ? (hsLivingCost(y) || 0) : 0;
-
-      if (y >= yearsCount) {
-        degreeIncome = expectedAnnual(workYear);
-        if (workYear < termYears) degreeExpense = realPayment(workYear);
-        workYear++;
-      }
-
-      cumDegreeNet    += (degreeIncome - degreeExpense);
-      cumDegreeIncome += degreeIncome;
-      cumHsNet        += (hsIncome - hsExpense);
+    flows.forEach((f, y) => {
+      cumDegreeNet    += (f.degreeIncome - f.degreeExpense);
+      cumDegreeIncome += f.degreeIncome;
+      cumHsNet        += (f.hsIncome - f.hsExpense);
       // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
-      cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
+      cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + f.degreeExpense;
 
       if (costRecoveryYear === null && y >= yearsCount && cumDegreeIncome >= totalRepaidReal) costRecoveryYear = y;
       if (beatHsYear === null && y >= yearsCount && cumDegreeNet >= cumHsNet) beatHsYear = y;
@@ -274,11 +299,12 @@
         year: y, age: 18 + y,
         degreeNet: cumDegreeNet, hsNet: cumHsNet,
         investAlt: cumInvestAlt + cumHsNet,
-        degreeIncome, degreeExpense, hsIncome, hsExpense,
+        degreeIncome: f.degreeIncome, degreeExpense: f.degreeExpense,
+        hsIncome: f.hsIncome, hsExpense: f.hsExpense,
       };
       if (phaseOf) point.phase = phaseOf(y);
       series.push(point);
-    }
+    });
 
     const last = series[series.length - 1];
     const lifetimeDegree = last.degreeNet;
@@ -288,11 +314,11 @@
     // NPV of the degree vs. HS-only, and the present value of the degree's full cost: the loan
     // payments plus the HS wages given up during school (net of the living costs both paths pay).
     let npv = 0, pvCost = 0;
-    for (const s of series) {
-      const df = Math.pow(1 + discount, s.year);
-      npv += ((s.degreeIncome - s.degreeExpense) - (s.hsIncome - s.hsExpense)) / df;
-      pvCost += (s.degreeExpense + (s.year < yearsCount ? s.hsIncome - s.hsExpense : 0)) / df;
-    }
+    flows.forEach((f, y) => {
+      const df = Math.pow(1 + discount, y);
+      npv    += ((f.degreeIncome - f.degreeExpense) - (f.hsIncome - f.hsExpense)) / df;
+      pvCost += (f.degreeExpense + f.forgone) / df;
+    });
 
     // Verdict: present-value gain as a multiple of the present-value full cost, so timing counts
     // (a dollar at 60 isn't a loan dollar at 23) and cheap and expensive programs are judged on
@@ -302,9 +328,10 @@
     //   marginal — gain > 0 but less than the cost ("works out, but barely")
     //   negative — NPV ≤ 0
     // Calibrated on every school × offered program in the dataset (in-state, out-of-state, and
-    // $48–75k aid; 3% discount; capped career growth): 4-year median ≈ 3.1× (about half rate
-    // strong). By median: music and fine arts negative; psychology, social work, sociology,
-    // English and biology marginal; liberal arts and poli-sci moderate; STEM/business/trades strong.
+    // $48–75k aid; 3% discount; capped career growth; default completion risk): 4-year median
+    // ≈ 2.4× (42% strong). By median: music and fine arts negative; psychology, social work,
+    // English, sociology and biology marginal; liberal arts, history, education moderate;
+    // STEM, business, nursing and the trades strong.
     const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
     if (npv <= 0) verdict = "negative";
@@ -318,6 +345,57 @@
       lifetimeEarningsGross: series.reduce((a, s) => a + s.degreeIncome, 0),
       npv, pvCost, npvMultiple, discountRate: discount, verdict, totalRepaidReal,
     };
+  }
+
+  // HS-only earnings by calendar year, with the same kind of employment discount as the degree
+  // path (see employmentRate).
+  function hsAnnual(y) {
+    return salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, y) * D.EMPLOY_RATE.hs;
+  }
+
+  // ── Completion risk ────────────────────────────────────────────────────────────────────────
+  // Not every student finishes. Results are the probability-weighted average of finishing and
+  // of leaving without a degree. A student who leaves repays what they borrowed for the years
+  // attended and earns "some college, no degree" pay: the HS earnings path (by age) scaled by
+  // BLS's some-college/HS earnings ratio, with the some-college employment rate.
+  function someCollegeIncome(y) {
+    return salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, y)
+      * D.SOME_COLLEGE_EARNINGS_RATIO * D.EMPLOY_RATE.someCollege;
+  }
+
+  // Default chance of finishing at one school: its College Scorecard completion rate (within
+  // 150% of normal time — 6 years for a bachelor's).
+  function defaultFinishChance(school) {
+    const g = Number(school?.grad_rate);
+    return Number.isFinite(g) && g > 0 ? clamp(g, 0, 1) : D.FALLBACK_GRAD_RATE;
+  }
+  // Default chance of finishing a 2+2 path: national share of community-college starters who
+  // transfer to a four-year school × share of those transfers who then earn a bachelor's (CCRC).
+  function default2plus2FinishChance() {
+    return D.CC_TRANSFER_RATE * D.TRANSFER_BACHELOR_RATE;
+  }
+  // Finish-vs-leave figures for the UI: the chance used, where it came from, and the results
+  // for each side on its own (the headline result is their probability-weighted average).
+  function completionSummary(finishChance, finishChanceDefault, override, finisher, leavers, yearsCount, discount, defaultSource) {
+    const ifFinish = summarize({ ...finisher, yearsCount, discount });
+    const live = leavers.filter(l => l.p > 0);
+    const ifLeave = live.length ? summarize({ ...blendPaths(live), yearsCount: 0, discount }) : null;
+    const pLeave = live.reduce((a, l) => a + l.p, 0);
+    return {
+      finishChance, finishChanceDefault,
+      finishChanceSource: resolveChance(override, null) != null ? "override" : defaultSource,
+      ifFinish: { netRoi: ifFinish.netRoi, npv: ifFinish.npv, npvMultiple: ifFinish.npvMultiple, verdict: ifFinish.verdict },
+      ifLeave: ifLeave && {
+        netRoi: ifLeave.netRoi, npv: ifLeave.npv,
+        avgYears: pLeave > 0 ? live.reduce((a, l) => a + l.p * l.years, 0) / pLeave : null,
+      },
+    };
+  }
+
+  // The "My chance of finishing" input: a 0–1 override, or empty/null for the default.
+  function resolveChance(override, dflt) {
+    const o = Number(override);
+    return (override != null && override !== "" && Number.isFinite(o)) ? clamp(o, 0, 1) : dflt;
   }
 
   // ── Standard: one school for the whole degree ──────────────────────────────────────────────
@@ -350,13 +428,29 @@
 
     const pslf = !!opts.pslf;
     const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
+    const discount = opts.discountRate ?? 0.03;
+    const hsLivingCost = () => yearly.roomBoard;
 
-    const out = buildSeries({
-      yearsCount, expectedAnnual,
-      monthlyPay: loan.monthlyPay, termYears: loan.termYears, fixedNominal: loan.fixedNominal,
-      hsLivingCost: () => yearly.roomBoard,
-      discount: opts.discountRate ?? 0.03,
-    });
+    // Completion risk: finish (chance = school completion rate, or the user's override), or
+    // leave without a degree. Who leaves when: students who don't return for year 2
+    // (1 − first-year retention) leave after one year; other non-finishers leave about halfway.
+    const finishChanceDefault = defaultFinishChance(school);
+    const finishChance = resolveChance(opts.finishChance, finishChanceDefault);
+    const retention = Number(school.retention);
+    const earlyShare = finishChanceDefault < 1 && Number.isFinite(retention)
+      ? clamp((1 - retention) / (1 - finishChanceDefault), 0, 1) : 1;
+    const leaver = (years) => {
+      const cost = Math.max(0, yearly.net * years - aotcAnnual * Math.min(years, AOTC_MAX_YEARS));
+      const l = loanPlan(cost, loanRate, loanTerm, someCollegeIncome(years), pslf);
+      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y), loan: l, hsLivingCost }) };
+    };
+    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost }) };
+    const leavers = [
+      { p: (1 - finishChance) * earlyShare,       ...leaver(1) },
+      { p: (1 - finishChance) * (1 - earlyShare), ...leaver(Math.max(1, Math.round(yearsCount / 2))) },
+    ];
+    const out = summarize({ ...blendPaths([{ p: finishChance, ...finisher }, ...leavers]), yearsCount, discount });
+    const completion = completionSummary(finishChance, finishChanceDefault, opts.finishChance, finisher, leavers, yearsCount, discount, "school");
 
     const monthlyIncomeYr1 = expectedAnnual(0) / 12;
     const debtBurden = loan.monthlyPay / Math.max(1, monthlyIncomeYr1);
@@ -370,6 +464,7 @@
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
       ...out,
+      ...completion,
       debtBurden,
       monthlyIncomeYr1,
       pslf, pslfForgiven: loan.pslfForgiven,
@@ -427,13 +522,37 @@
     const directTotalAllIn    = directLoan.totalAllIn;
     const savings = directNetCost - principal;
 
-    const out = buildSeries({
-      yearsCount, expectedAnnual,
-      monthlyPay: loan.monthlyPay, termYears: loan.termYears, fixedNominal: loan.fixedNominal,
-      hsLivingCost: (y) => y < 2 ? ccYearly.roomBoard : univYearly.roomBoard,
-      phaseOf: (y) => y < 2 ? "cc" : y < 4 ? "univ" : "work",
-      discount: opts.discountRate ?? 0.03,
-    });
+    const discount = opts.discountRate ?? 0.03;
+    const hsLivingCost = (y) => y < 2 ? ccYearly.roomBoard : univYearly.roomBoard;
+    const phaseOf = (y) => y < 2 ? "cc" : y < 4 ? "univ" : "work";
+
+    // Completion risk. Default chance = national share of CC starters who transfer × share of
+    // transfers who earn a bachelor's (CCRC). Ways to leave without a degree:
+    //   • never transfer, leave after year 1 at the CC (share set by the CC's 1st-year retention)
+    //   • never transfer, leave after year 2 at the CC
+    //   • transfer, then leave after one year at the university
+    // An override of the overall chance rescales these three groups proportionally.
+    const finishChanceDefault = default2plus2FinishChance();
+    const finishChance = resolveChance(opts.finishChance, finishChanceDefault);
+    const pT = D.CC_TRANSFER_RATE;
+    const ccRetention = Number(cc.retention);
+    const earlyShare = Number.isFinite(ccRetention) ? clamp((1 - ccRetention) / (1 - pT), 0, 1) : 1;
+    const scale = finishChanceDefault < 1 ? (1 - finishChance) / (1 - finishChanceDefault) : 0;
+    const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
+    const leaver = (years) => {
+      let cost = 0;
+      for (let y = 0; y < years; y++) cost += yearNet(y);
+      const l = loanPlan(Math.max(0, cost), loanRate, loanTerm, someCollegeIncome(years), pslf);
+      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y), loan: l, hsLivingCost }) };
+    };
+    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost }) };
+    const leavers = [
+      { p: scale * (1 - pT) * earlyShare,       ...leaver(1) },
+      { p: scale * (1 - pT) * (1 - earlyShare), ...leaver(2) },
+      { p: scale * pT * (1 - D.TRANSFER_BACHELOR_RATE), ...leaver(3) },
+    ];
+    const out = summarize({ ...blendPaths([{ p: finishChance, ...finisher }, ...leavers]), yearsCount, phaseOf, discount });
+    const completion = completionSummary(finishChance, finishChanceDefault, opts.finishChance, finisher, leavers, yearsCount, discount, "transfer");
 
     const totalNetCost = principal;
     const totalSticker = ccYearly.gross * 2 + univYearly.gross * 2;
@@ -469,6 +588,7 @@
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
       ...out,
+      ...completion,
       debtBurden, monthlyIncomeYr1,
       repayment: loan.repayment,
       pslf, pslfForgiven: loan.pslfForgiven,
@@ -516,6 +636,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
     monthlyPayment, totalLoanInterest,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
+    defaultFinishChance, default2plus2FinishChance, someCollegeIncome,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,
   };

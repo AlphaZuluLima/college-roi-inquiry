@@ -51,6 +51,11 @@ function VerdictCard({ result }) {
     : `Present-value gain ${r.npv >= 0 ? "+" : "−"}${fmt$(Math.abs(r.npv))}` +
       (Number.isFinite(m) ? ` = ${m.toFixed(1)}× the full cost` : "") +
       ` (loans + wages forgone in school), at a ${fmtPct(r.discountRate, 1)} discount rate.`;
+  const src = { school: "the school's completion rate", transfer: "national transfer-and-finish rate", override: "your estimate" }[r.finishChanceSource];
+  const odds = r.finishChance == null ? null
+    : `Weighs a ${fmtPct(r.finishChance, 0)} chance of finishing (${src}): ` +
+      `if you finish ${r.ifFinish.netRoi >= 0 ? "+" : "−"}${fmt$(Math.abs(r.ifFinish.netRoi))} lifetime` +
+      (r.ifLeave ? `; if you leave early ${r.ifLeave.netRoi >= 0 ? "+" : "−"}${fmt$(Math.abs(r.ifLeave.netRoi))}.` : ".");
   return (
     <div className={"verdict v-" + v}>
       <div className="verdict-mark">
@@ -58,10 +63,11 @@ function VerdictCard({ result }) {
         {r.pslf && <span className="pslf-badge">PSLF</span>}
         <span className="verdict-line">{txt.line}</span>
         {basis && <span className="verdict-basis">{basis}</span>}
+        {odds && <span className="verdict-basis">{odds}</span>}
       </div>
       <div className="verdict-grid">
         <div>
-          <div className="vg-lbl">Net lifetime gain vs. HS only</div>
+          <div className="vg-lbl">Expected lifetime gain vs. HS only</div>
           <div className={"vg-num mono " + (r.netRoi >= 0 ? "pos" : "neg")}>
             {r.netRoi >= 0 ? "+" : ""}{fmt$(r.netRoi)}
           </div>
@@ -305,7 +311,7 @@ function ResultsView({ result }) {
           <EarningsChart result={r} width={760} height={380} />
         </ExpandableChart>
         <Legend items={[
-          { label: "Degree path (this calc)", color: "var(--accent)" },
+          { label: "Degree path (expected, incl. chance of not finishing)", color: "var(--accent)" },
           { label: "HS-only worker", color: "var(--hs)" },
           { label: "HS + invest the cost in S&P 500", color: "var(--alt)", dashed: true },
         ]} />
