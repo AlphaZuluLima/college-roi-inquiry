@@ -111,11 +111,12 @@ function HeroRow({ result }) {
         big
       />
       <HeroStat
-        label={r.pslf ? "Total loan payments" : "Net cost incl. interest"}
+        label={r.pslf ? (r.cashPaid > 0 ? "Total paid (loans + savings)" : "Total loan payments") : "Net cost incl. interest"}
         value={fmt$(r.totalAllIn)}
-        sublabel={r.pslf
-          ? `Cost financed: ${fmt$(r.principal)} · Est. forgiven: ${fmt$(r.pslfForgiven)}`
-          : `Cost financed: ${fmt$(r.principal)} · Interest & fees: ${fmt$(r.totalInterest)}`}
+        sublabel={[
+          r.cashPaid > 0 ? `Net cost: ${fmt$(r.principal)} (${fmt$(r.cashPaid)} from savings)` : `Cost financed: ${fmt$(r.principal)}`,
+          r.pslf ? `Est. forgiven: ${fmt$(r.pslfForgiven)}` : `Interest & fees: ${fmt$(r.totalInterest)}`,
+        ].join(" · ")}
         source={D.SOURCES.loanRate}
         big
       />
@@ -315,6 +316,7 @@ function FundingPanel({ result }) {
   const F = D.FEDERAL_AID;
   const n = f.years.length;
   const avgGap = f.totalGap / n;
+  const fromSavings = result.gapFunding === "savings";
   return (
     <div className="rp-panel fp-panel">
       <div className="rp-head">
@@ -324,7 +326,7 @@ function FundingPanel({ result }) {
       <div className="fp-table">
         <div className="fp-row fp-hd">
           <span>Year</span><span>Cost after grants, aid &amp; tax credit</span><span>Student federal loans</span>
-          <span>Parent PLUS loans</span><span>Private loan (not covered by federal loans)</span>
+          <span>Parent PLUS loans</span><span>{fromSavings ? "Paid from savings" : "Private loan"} (not covered by federal loans)</span>
         </div>
         {f.years.map(y => (
           <div key={y.year} className="fp-row">
@@ -345,9 +347,11 @@ function FundingPanel({ result }) {
       </div>
       {f.totalGap > 0 && (
         <div className="fp-alert">
-          <b>About {fmt$(avgGap)} a year isn't covered by federal loans.</b> That would need private
-          loans — about {Math.round(F.privateCosignedShare * 100)}% of undergraduate private loans have a
-          creditworthy co-signer, usually a parent — or savings and work. Federal loans for parents are
+          <b>About {fmt$(avgGap)} a year isn't covered by federal loans.</b> {fromSavings
+            ? <>The results assume it's paid from savings (or work) in the year it's due.</>
+            : <>The results assume a private loan — about {Math.round(F.privateCosignedShare * 100)}% of undergraduate
+              private loans have a creditworthy co-signer, usually a parent.</>} Switch "Beyond federal loans" to
+          compare {fromSavings ? "a private loan" : "paying from savings"}. Federal loans for parents are
           capped at {fmt$Full(F.plusAnnual)} a year and {fmt$Full(F.plusLifetime)} in total per student.
         </div>
       )}
@@ -358,8 +362,10 @@ function FundingPanel({ result }) {
         in years 1–2 and {fmt$Full(F.plusDeniedExtra[2])} in years 3+.</>}
         {result.totalAotc > 0 && <> The AOTC tax credit ({fmt$(result.aotcAnnual)}/yr) is counted against each year's cost, though it arrives at tax time, not when the bill is due.</>}
         {" "}Loan amounts include origination fees ({fmtPct(F.directFee, 3)} student, {fmtPct(F.plusFee, 3)} PLUS). The results
-        include all of these loans, each at its own rate and term: any private loan at {fmtPct(D.PRIVATE_LOAN.rate, 2)} (average co-signed rate,
-        Credible 2025–26) over {D.PRIVATE_LOAN.term} years, unless a shorter loan term is chosen.
+        include all of these loans, each at its own rate and term{fromSavings
+          ? <>, and anything beyond them paid from savings in the year it's due.</>
+          : <>: any private loan at {fmtPct(D.PRIVATE_LOAN.rate, 2)} (average co-signed rate,
+        Credible 2025–26) over {D.PRIVATE_LOAN.term} years, unless a shorter loan term is chosen.</>}
       </div>
     </div>
   );
@@ -431,7 +437,7 @@ function ResultsView({ result }) {
       <Section
         kicker="Section 02"
         title="Where the money goes"
-        dek={`Your net cost with interest is ${fmt$Full(r.totalAllIn)} — principal ${fmt$Full(r.principal)} plus ${fmt$Full(r.totalInterest)} in interest and fees. ${r.totalAid > 0 ? `Of the ${fmt$Full(r.yearly.gross * r.yearsCount)} sticker price, ${fmt$Full(r.totalAid)} comes back as aid.` : `Sticker price comes to ${fmt$Full(r.yearly.gross * r.yearsCount)}.`}`}
+        dek={`Your net cost with interest is ${fmt$Full(r.totalAllIn)} — ${r.cashPaid > 0 ? `net cost ${fmt$Full(r.principal)} (${fmt$Full(r.cashPaid)} paid from savings)` : `principal ${fmt$Full(r.principal)}`} plus ${fmt$Full(r.totalInterest)} in interest and fees. ${r.totalAid > 0 ? `Of the ${fmt$Full(r.yearly.gross * r.yearsCount)} sticker price, ${fmt$Full(r.totalAid)} comes back as aid.` : `Sticker price comes to ${fmt$Full(r.yearly.gross * r.yearsCount)}.`}`}
       >
         <div className="cost-row">
           <CostStack result={r} width={760} height={120} />

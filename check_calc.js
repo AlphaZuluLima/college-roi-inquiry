@@ -333,6 +333,23 @@ for (const [label, args, perYear, total] of [
   check("Fees: amounts borrowed exceed the cost they cover",
     u.funding.totalStudent + u.funding.totalPlus + u.funding.totalGap > u.funding.totalNeed,
     `borrow $${Math.round(u.funding.totalStudent + u.funding.totalPlus + u.funding.totalGap)} for $${Math.round(u.funding.totalNeed)}`);
+
+  // "Beyond federal loans: Savings" — the gap is paid in cash in the year it's due.
+  const s = C.computeROI({ ...opts, gapFunding: "savings" });
+  const gapByYear = s.funding.years.map(y => y.gap);
+  check("Savings: no private loan; the gap is paid in cash during school, without interest",
+    !by(s, "private") && close(s.cashPaid, s.funding.totalGap) &&
+    gapByYear.every((g, y) => close(s.series[y].degreeExpense, g)) &&
+    close(s.totalAllIn, s.loans.reduce((a, l) => a + l.totalAllIn, 0) + s.cashPaid),
+    `cash $${Math.round(s.cashPaid)} in years 1–4 · total $${Math.round(s.totalAllIn)} vs $${Math.round(u.totalAllIn)} with a private loan`);
+  check("Savings: same federal loans; lower total paid; NPV higher at a discount rate below the private rate",
+    close(by(s, "student").monthlyPay, by(u, "student").monthlyPay) && close(by(s, "plus").monthlyPay, by(u, "plus").monthlyPay) &&
+    s.totalAllIn < u.totalAllIn && s.npv > u.npv,
+    `NPV $${Math.round(s.npv / 1000)}k vs $${Math.round(u.npv / 1000)}k`);
+  const sl = C.computeROI({ ...opts, finishChance: 0.5, gapFunding: "savings" });
+  check("Savings with completion risk: everyone pays year 1's gap in cash",
+    close(sl.series[0].degreeExpense, gapByYear[0]),
+    `yr-1 cash (blended) $${Math.round(sl.series[0].degreeExpense)}`);
 }
 
 // Completion risk: results are the probability-weighted average of finishing and leaving.

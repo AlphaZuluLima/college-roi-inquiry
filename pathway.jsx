@@ -168,6 +168,10 @@ function PathwayPanel({
             onChange={v => setInput("loanRate", v === "" ? "" : v / 100)}
             suffix="%" step={0.1} />
         </Field>
+        <Field label={<span>Beyond federal loans <Info source={D.SOURCES.privateLoan} detail="Cost above the student and Parent PLUS loan limits. Private loan: borrowed at the average co-signed rate (7.84%) over 10 years, or a shorter chosen term. Savings: paid in cash in the year it's due, with no interest; the money's other use is counted through the discount rate." /></span>}>
+          <Segment value={inputs.gapFunding ?? "private"} onChange={v => setInput("gapFunding", v)}
+                   options={[["private", "Private loan"], ["savings", "Savings"]]} />
+        </Field>
         <FinishChanceField value={inputs.finishChance} onChange={(v) => setInput("finishChance", v)}
           defaultChance={window.ROI_CALC.default2plus2FinishChance()}
           defaultLabel="national transfer-and-finish rate" />
@@ -203,7 +207,7 @@ function PathwaySummary({ result }) {
     { lbl: "Net cost",      cc: ccNetCost,                   univ: univNetCost,                   direct: directNetCost, bold: true },
     { lbl: pslf ? "Paid beyond principal" : "Loan interest", cc: null, univ: null, direct: null,
       total: totalInterest, directTotal: directTotalInterest },
-    { lbl: pslf ? "Total RAP payments" : "Total all-in", cc: null, univ: null, direct: null,
+    { lbl: pslf ? "Total paid" : "Total all-in", cc: null, univ: null, direct: null,
       total: totalAllIn, directTotal: directTotalAllIn, bold: true },
   ];
 

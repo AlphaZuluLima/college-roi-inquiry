@@ -10500,6 +10500,7 @@ const SOURCES = {
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"Field-of-study earnings fetched Nov 2026", cadence:"Annual" },
   loanRate:   { src:"Federal Student Aid",                            vintage:"2026–27 award year",            released:"May 2026",    cadence:"Annual (July 1)" },
+  privateLoan:{ src:"Credible, private student loan APR trends",       vintage:"Nov 2025–Oct 2026, co-signed", released:"Nov 2026",    cadence:"Monthly" },
   hsBaseline: { src:"BLS CPS / NCES",                                  vintage:"2024: age 16–24 start; age 25–34 mid (NCES CPS)", released:"2024–25", cadence:"Annual" },
   sp500:      { src:"S&P 500 historical real return",                 vintage:"1928–2024 long-run avg.",       released:"—",           cadence:"Static (~7%/yr)" },
 };

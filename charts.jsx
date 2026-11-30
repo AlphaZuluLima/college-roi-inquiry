@@ -189,6 +189,7 @@ function Sankey({ result, height = 280, width = 760 }) {
   const aidTot = r.totalAid;
   const loaned = r.principal;
   const interest = r.totalInterest;
+  const PRIN = r.cashPaid > 0 ? "Loans & savings" : "Borrowed (principal)";
 
   const m = { l: 0, r: 0, t: 22, b: 22 };
   const W = width - m.l - m.r;
@@ -203,7 +204,7 @@ function Sankey({ result, height = 280, width = 760 }) {
   ];
   const middle = [
     { label: "Grants & aid", value: aidTot, color: "var(--pos)" },
-    { label: "Borrowed (principal)", value: loaned, color: "var(--ink-2)" },
+    { label: PRIN, value: loaned, color: "var(--ink-2)" },
     { label: "Interest & fees", value: interest, color: "var(--warn)" },
   ].filter(d => d.value > 0);
 
@@ -229,7 +230,7 @@ function Sankey({ result, height = 280, width = 760 }) {
   const principalShare = loaned / (aidTot + loaned || 1);
   let leftYAccum = leftNodes.map(n => n.y);
   let midYAid = midNodes.find(n => n.label === "Grants & aid")?.y ?? 0;
-  let midYPrin = midNodes.find(n => n.label === "Borrowed (principal)")?.y ?? 0;
+  let midYPrin = midNodes.find(n => n.label === PRIN)?.y ?? 0;
 
   const costItems = leftNodes.filter(n => n.label !== "Interest & fees");
   for (const c of costItems) {
@@ -242,7 +243,7 @@ function Sankey({ result, height = 280, width = 760 }) {
       midYAid += toAid;
       leftYAccum[idx] += toAid;
     }
-    const prinNode = midNodes.find(n => n.label === "Borrowed (principal)");
+    const prinNode = midNodes.find(n => n.label === PRIN);
     if (prinNode && toPrin > 0.5) {
       flows.push({ x1: c.x + 14, y1Top: leftYAccum[idx], y1Bot: leftYAccum[idx] + toPrin,
                    x2: prinNode.x, y2Top: midYPrin, y2Bot: midYPrin + toPrin, color: c.color });

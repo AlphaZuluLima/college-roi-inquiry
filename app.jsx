@@ -318,11 +318,15 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
           <Segment value={inputs.loanTerm} onChange={(v) => setInput("loanTerm", v)}
                    options={[["auto", "Auto"], [10, "10y"], [15, "15y"], [20, "20y"], [25, "25y"]]} />
         </Field>
-        <Field label={<span>Loan rate <Info source={D.SOURCES.loanRate} detail="Rate on the student's own federal loans: 6.52% for 2026–27 (plus a 1.057% fee). Cost beyond the student loan limits is financed automatically with Parent PLUS (9.07% + 4.228% fee) and then a private loan (7.84%); see How you'd pay for it. Override the student rate below." /></span>}>
+        <Field label={<span>Loan rate <Info source={D.SOURCES.loanRate} detail="Rate on the student's own federal loans: 6.52% for 2026–27 (plus a 1.057% fee). Cost beyond the student loan limits is financed with Parent PLUS (9.07% + 4.228% fee), then a private loan (7.84%) or savings; see How you'd pay for it. Override the student rate below." /></span>}>
           <NumInput
             value={inputs.loanRate === "" ? "" : Math.round(inputs.loanRate * 10000) / 100}
             onChange={(v) => setInput("loanRate", v === "" ? "" : v / 100)}
             suffix="%" step={0.1} />
+        </Field>
+        <Field label={<span>Beyond federal loans <Info source={D.SOURCES.privateLoan} detail="Cost above the student and Parent PLUS loan limits. Private loan: borrowed at the average co-signed rate (7.84%) over 10 years, or a shorter chosen term. Savings: paid in cash in the year it's due, with no interest; the money's other use is counted through the discount rate." /></span>}>
+          <Segment value={inputs.gapFunding ?? "private"} onChange={(v) => setInput("gapFunding", v)}
+                   options={[["private", "Private loan"], ["savings", "Savings"]]} />
         </Field>
         <FinishChanceField value={inputs.finishChance} onChange={(v) => setInput("finishChance", v)}
           defaultChance={school ? window.ROI_CALC.defaultFinishChance(school) : null}
