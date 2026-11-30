@@ -10511,8 +10511,12 @@ const HS_GRAD_SALARY_MID   = 44000;  // NCES/CPS 2024: HS completers age 25–34
 const HS_GRAD_GROWTH       = 0.010;  // BLS ECI long-run real wage growth, production workers
 const FED_LOAN_RATE        = 0.0639;
 const SP500_REAL_RETURN    = 0.07;
+// Long-run CPI inflation assumption, used only to convert fixed nominal loan payments into the
+// constant (real) dollars the rest of the model uses. Fed targets 2% PCE inflation; CPI has
+// historically run a few tenths above PCE.
+const INFLATION            = 0.025;
 
 window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
-  FED_LOAN_RATE, SP500_REAL_RETURN };
+  FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION };

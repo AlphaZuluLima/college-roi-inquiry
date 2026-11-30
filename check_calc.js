@@ -16,10 +16,13 @@ const C = W.ROI_CALC;
 function summarize(label, r) {
   const school = r.series.slice(0, r.yearsCount).reduce((a, s) => a + s.degreeExpense, 0);
   const repaid = r.series.slice(r.yearsCount).reduce((a, s) => a + s.degreeExpense, 0);
-  const ok = school === 0 && Math.abs(repaid - r.totalAllIn) < 1;
+  // Series payments are real (deflated); re-inflating them must give back the nominal loan total.
+  const infl = W.ROI_DATA.INFLATION;
+  const nominal = r.series.slice(r.yearsCount).reduce((a, s, k) => a + s.degreeExpense * Math.pow(1 + infl, k + 0.5), 0);
+  const ok = school === 0 && Math.abs(repaid - r.totalRepaidReal) < 1 && Math.abs(nominal - r.totalAllIn) < 1;
   console.log(`${ok ? "OK  " : "FAIL"} ${label}`);
   console.log(`     net cost ${Math.round(r.netCost)} | paid in school ${Math.round(school)} | ` +
-              `repaid ${Math.round(repaid)} (expected ${Math.round(r.totalAllIn)}) | net ROI ${Math.round(r.netRoi)}`);
+              `repaid ${Math.round(repaid)} real = ${Math.round(nominal)} nominal (loan total ${Math.round(r.totalAllIn)}) | net ROI ${Math.round(r.netRoi)}`);
   return ok;
 }
 
@@ -140,6 +143,34 @@ for (const [label, args, perYear, total] of [
   const ccExpected = 2 * (Math.min(ccQual, 2000) + 0.25 * Math.min(Math.max(ccQual - 2000, 0), 2000));
   check("2+2 AOTC computed per school", close(p.ccAotc, ccExpected) && close(p.univAotc, 5000) && close(p.directAotc, 10000),
     `CC $${p.ccAotc} (qualified $${ccQual}/yr) · univ $${p.univAotc} · direct $${p.directAotc}`);
+}
+
+// #8: PSLF (income-based) payments are not deflated.
+{
+  const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
+    residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanTerm: 10, loanRate: 0.0639 });
+  const pay = p.series.slice(4, 14).map(s => s.degreeExpense);
+  check("PSLF payments stay flat in real terms", pay.every(v => close(v, p.monthlyPay * 12)),
+    `$${Math.round(pay[0])}/yr in year 1 and year 10`);
+}
+
+// #9: the HS-only worker pays the same living costs as the student during the school years.
+for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with parents ($3,000/yr)"]]) {
+  const r = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "liberal-arts",
+    residency: "in", years: 4, living, livingExpenses: 3000, aid: 0, loanTerm: 10, loanRate: 0.0639 });
+  const hsLiving = r.series.slice(0, 4).map(s => s.hsExpense);
+  const after = r.series.slice(4).every(s => s.hsExpense === 0);
+  check(`HS path pays same living costs in school years (${desc})`,
+    hsLiving.every(v => close(v, r.yearly.roomBoard)) && after,
+    `HS living cost $${Math.round(hsLiving[0])}/yr = student's $${Math.round(r.yearly.roomBoard)}/yr; $0 after`);
+}
+{
+  const p = C.compute2plus2({ ccId, univId: "university-of-virginia-main-campus", programId: "computer-science",
+    livingCC: "with-parents", livingExpensesCC: 2000, livingUniv: "on-campus", loanTerm: 10, loanRate: 0.0639 });
+  const hs = p.series.slice(0, 4).map(s => s.hsExpense);
+  check("2+2: HS living costs follow each phase", close(hs[0], 2000) && close(hs[1], 2000) &&
+    close(hs[2], p.univYearly.roomBoard) && close(hs[3], p.univYearly.roomBoard),
+    `HS living by year: ${hs.map(v => "$" + Math.round(v)).join(", ")}`);
 }
 
 process.exit(results.every(Boolean) ? 0 : 1);

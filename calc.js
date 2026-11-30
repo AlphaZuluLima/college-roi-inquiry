@@ -171,9 +171,12 @@
       rap:      { monthly: rapMonthly,    termYears: 30,       forgives: true, ratePct: rapRatePct },
     };
 
+    // fixedNominal: the standard plan's payment is fixed in nominal dollars, so it shrinks in real
+    // terms over the loan; IBR/PSLF payments are a share of income, which grows with inflation,
+    // so they stay roughly constant in real terms.
     if (!pslf) {
       return {
-        monthlyPay: stdMonthlyPay, termYears: loanTerm,
+        monthlyPay: stdMonthlyPay, termYears: loanTerm, fixedNominal: true,
         totalInterest: stdTotalInterest, totalAllIn: principal + stdTotalInterest,
         pslfForgiven: 0, repayment,
       };
@@ -196,7 +199,7 @@
     }
     const pslfTotalPaid = pslfMonthlyPay * 12 * PSLF_TERM;
     return {
-      monthlyPay: pslfMonthlyPay, termYears: PSLF_TERM,
+      monthlyPay: pslfMonthlyPay, termYears: PSLF_TERM, fixedNominal: false,
       totalInterest: Math.max(0, pslfTotalPaid - principal), totalAllIn: pslfTotalPaid,
       pslfForgiven, repayment,
     };
@@ -206,8 +209,23 @@
   // taken at graduation, so school years carry no income and no out-of-pocket cost — the degree's
   // cost enters only as loan payments after graduation. (In practice, students borrow
   // incrementally and subsidized loans defer interest while in school.)
-  function buildSeries({ yearsCount, expectedAnnual, monthlyPay, termYears, totalAllIn, phaseOf, discount }) {
+  //
+  // Everything in the series is in constant (real) dollars:
+  //   • Fixed nominal loan payments (standard plan) are deflated by INFLATION, measured from
+  //     graduation to the middle of each payment year. Income-based (PSLF/IBR) payments track
+  //     income and are left as-is.
+  //   • Living costs: during the degree's school years the HS-only worker pays the same room and
+  //     board / living costs as the student (hsLivingCost(y)), out of wages — the student's are
+  //     financed by the loan. After school, neither path deducts living costs (both are gross
+  //     income), so living costs only count where they actually differ.
+  function buildSeries({ yearsCount, expectedAnnual, monthlyPay, termYears, fixedNominal, hsLivingCost, phaseOf, discount }) {
     const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr);
+    const realPayment = (workYear) => fixedNominal
+      ? (monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
+      : monthlyPay * 12;
+    let totalRepaidReal = 0;
+    for (let k = 0; k < termYears; k++) totalRepaidReal += realPayment(k);
+
     const series = [];
     let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0, cumDegreeIncome = 0;
     let costRecoveryYear = null; // when cumulative earnings cover everything repaid on the loan
@@ -216,28 +234,29 @@
 
     for (let y = 0; y < HORIZON_YEARS; y++) {
       let degreeIncome = 0, degreeExpense = 0;
-      const hsIncome = hsAnnual(y);
+      const hsIncome  = hsAnnual(y);
+      const hsExpense = y < yearsCount ? (hsLivingCost(y) || 0) : 0;
 
       if (y >= yearsCount) {
         degreeIncome = expectedAnnual(workYear);
-        if (workYear < termYears) degreeExpense = monthlyPay * 12;
+        if (workYear < termYears) degreeExpense = realPayment(workYear);
         workYear++;
       }
 
       cumDegreeNet    += (degreeIncome - degreeExpense);
       cumDegreeIncome += degreeIncome;
-      cumHsNet        += hsIncome;
+      cumHsNet        += (hsIncome - hsExpense);
       // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
       cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
 
-      if (costRecoveryYear === null && y >= yearsCount && cumDegreeIncome >= totalAllIn) costRecoveryYear = y;
+      if (costRecoveryYear === null && y >= yearsCount && cumDegreeIncome >= totalRepaidReal) costRecoveryYear = y;
       if (beatHsYear === null && y >= yearsCount && cumDegreeNet >= cumHsNet) beatHsYear = y;
 
       const point = {
         year: y, age: 18 + y,
         degreeNet: cumDegreeNet, hsNet: cumHsNet,
         investAlt: cumInvestAlt + cumHsNet,
-        degreeIncome, degreeExpense, hsIncome,
+        degreeIncome, degreeExpense, hsIncome, hsExpense,
       };
       if (phaseOf) point.phase = phaseOf(y);
       series.push(point);
@@ -250,7 +269,7 @@
 
     let npv = 0;
     for (const s of series)
-      npv += (s.degreeIncome - s.degreeExpense - s.hsIncome) / Math.pow(1 + discount, s.year);
+      npv += ((s.degreeIncome - s.degreeExpense) - (s.hsIncome - s.hsExpense)) / Math.pow(1 + discount, s.year);
 
     let verdict;
     if (netRoi > 800000 && (beatHsYear ?? 99) - yearsCount <= 10) verdict = "strong";
@@ -262,7 +281,7 @@
       series, costRecoveryYear, beatHsYear,
       lifetimeDegree, lifetimeHs, lifetimeInvest: last.investAlt, netRoi,
       lifetimeEarningsGross: series.reduce((a, s) => a + s.degreeIncome, 0),
-      npv, verdict,
+      npv, verdict, totalRepaidReal,
     };
   }
 
@@ -299,7 +318,8 @@
 
     const out = buildSeries({
       yearsCount, expectedAnnual,
-      monthlyPay: loan.monthlyPay, termYears: loan.termYears, totalAllIn: loan.totalAllIn,
+      monthlyPay: loan.monthlyPay, termYears: loan.termYears, fixedNominal: loan.fixedNominal,
+      hsLivingCost: () => yearly.roomBoard,
       discount: opts.discountRate ?? 0.03,
     });
 
@@ -374,7 +394,8 @@
 
     const out = buildSeries({
       yearsCount, expectedAnnual,
-      monthlyPay: loan.monthlyPay, termYears: loan.termYears, totalAllIn: loan.totalAllIn,
+      monthlyPay: loan.monthlyPay, termYears: loan.termYears, fixedNominal: loan.fixedNominal,
+      hsLivingCost: (y) => y < 2 ? ccYearly.roomBoard : univYearly.roomBoard,
       phaseOf: (y) => y < 2 ? "cc" : y < 4 ? "univ" : "work",
       discount: opts.discountRate ?? 0.03,
     });
