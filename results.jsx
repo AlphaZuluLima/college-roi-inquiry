@@ -91,6 +91,12 @@ function VerdictCard({ result }) {
   );
 }
 
+// "Student $210 + Parent PLUS $640 + Private $1,100" when the cost is split across several loans.
+const LOAN_KIND_LABEL = { student: "Student", plus: "Parent PLUS", private: "Private" };
+function loanBreakdown(r) {
+  return r.loans?.length > 1 ? r.loans.map(l => `${LOAN_KIND_LABEL[l.kind]} ${fmt$Full(l.monthlyPay)}`).join(" + ") : null;
+}
+
 function HeroRow({ result }) {
   const r = result;
   return (
@@ -105,20 +111,23 @@ function HeroRow({ result }) {
         big
       />
       <HeroStat
-        label={r.pslf ? `Total RAP payments (${r.loanTerm} yr)` : "Net cost incl. interest"}
+        label={r.pslf ? "Total loan payments" : "Net cost incl. interest"}
         value={fmt$(r.totalAllIn)}
         sublabel={r.pslf
-          ? `Principal borrowed: ${fmt$(r.principal)} · Est. forgiven: ${fmt$(r.pslfForgiven)}`
-          : `Principal: ${fmt$(r.principal)} · Interest: ${fmt$(r.totalInterest)}`}
+          ? `Cost financed: ${fmt$(r.principal)} · Est. forgiven: ${fmt$(r.pslfForgiven)}`
+          : `Cost financed: ${fmt$(r.principal)} · Interest & fees: ${fmt$(r.totalInterest)}`}
         source={D.SOURCES.loanRate}
         big
       />
       <HeroStat
-        label={r.pslf ? "Monthly RAP payment (yr 1)" : "Monthly loan payment"}
+        label={r.pslf ? "Monthly loan payment (yr 1)" : "Monthly loan payment"}
         value={fmt$Full(r.monthlyPay)}
-        sublabel={r.pslf
-          ? `${(r.debtBurden * 100).toFixed(0)}% of yr-1 income · rises with income · ${r.pslfForgiven > 0 ? "rest forgiven after 10 yrs" : `paid off in ${r.loanTerm} yrs`}`
-          : `${(r.debtBurden * 100).toFixed(0)}% of expected yr-1 income (emp.-adj.)`}
+        sublabel={[
+          loanBreakdown(r),
+          r.pslf
+            ? `student's RAP payment is ${(r.debtBurden * 100).toFixed(0)}% of yr-1 income, rises with income, ${r.pslfForgiven > 0 ? "rest forgiven after 10 yrs" : "repaid within 10 yrs"}`
+            : `student's own loans: ${(r.debtBurden * 100).toFixed(0)}% of expected yr-1 income (emp.-adj.)`,
+        ].filter(Boolean).join(" · ")}
         big mono
       />
       <HeroStat
@@ -265,6 +274,7 @@ function RepaymentPanel({ result }) {
   const r = result;
   if (!r || r.pslf || r.principal <= 0) return null;
   const { repayment: rp, salStart } = r;
+  const others = (r.loans || []).filter(l => l.kind !== "student");
   const plans = [
     { label: rp.standard.tiered ? "Tiered Standard" : "Standard",
       sub: `${rp.standard.termYears}-yr payoff${rp.standard.tiered ? " (set by balance)" : ""}`, monthly: rp.standard.monthly, active: true },
@@ -273,7 +283,7 @@ function RepaymentPanel({ result }) {
   return (
     <div className="rp-panel">
       <div className="rp-head">
-        <span className="rp-title">Monthly payment at {fmt$(salStart)} starting salary</span>
+        <span className="rp-title">Student's federal loans: monthly payment at {fmt$(salStart)} starting salary</span>
         <span className="rp-note">Loans made from July 2026 can use only these two plans (IBR is closed to them). RAP requires enrolling with your servicer</span>
       </div>
       <div className="rp-rows">
@@ -285,6 +295,13 @@ function RepaymentPanel({ result }) {
           </div>
         ))}
       </div>
+      {others.length > 0 && (
+        <div className="rp-foot">
+          Also in the results: {others.map(l => l.kind === "plus"
+            ? `Parent PLUS ${fmt$Full(l.monthlyPay)}/mo for ${l.termYears} yrs (${fmtPct(l.rate, 2)}, Tiered Standard; the parent's debt, no RAP or PSLF)`
+            : `private loan ${fmt$Full(l.monthlyPay)}/mo for ${l.termYears} yrs (${fmtPct(l.rate, 2)}, typical co-signed rate)`).join("; ")}.
+        </div>
+      )}
       <div className="rp-foot">RAP shown at year-1 pay, in today's dollars; it waives interest the payment doesn't cover. † IDR forgiveness is taxable income (ARPA exemption expired Jan 2026). Enable PSLF toggle for tax-free forgiveness (PSLF counts RAP payments, not Tiered Standard).</div>
     </div>
   );
@@ -306,8 +323,8 @@ function FundingPanel({ result }) {
       </div>
       <div className="fp-table">
         <div className="fp-row fp-hd">
-          <span>Year</span><span>Cost after grants &amp; aid</span><span>Student federal loans</span>
-          <span>Parent PLUS loans</span><span>Not covered by federal loans</span>
+          <span>Year</span><span>Cost after grants, aid &amp; tax credit</span><span>Student federal loans</span>
+          <span>Parent PLUS loans</span><span>Private loan (not covered by federal loans)</span>
         </div>
         {f.years.map(y => (
           <div key={y.year} className="fp-row">
@@ -339,8 +356,10 @@ function FundingPanel({ result }) {
         total.{f.totalPlus > 0 && <> Parent PLUS loans are the parent's debt ({fmtPct(F.plusRate, 2)} interest plus a {fmtPct(F.plusFee, 3)} fee) and
         require a credit check; if a parent is turned down, the student can borrow up to {fmt$Full(F.plusDeniedExtra[0])} more a year
         in years 1–2 and {fmt$Full(F.plusDeniedExtra[2])} in years 3+.</>}
-        {result.totalAotc > 0 && <> The AOTC tax credit ({fmt$(result.aotcAnnual)}/yr) arrives at tax time, not when the bill is due.</>}
-        {" "}The results above treat all of it as borrowed at the student loan rate; Parent PLUS and private loans cost more.
+        {result.totalAotc > 0 && <> The AOTC tax credit ({fmt$(result.aotcAnnual)}/yr) is counted against each year's cost, though it arrives at tax time, not when the bill is due.</>}
+        {" "}Loan amounts include origination fees ({fmtPct(F.directFee, 3)} student, {fmtPct(F.plusFee, 3)} PLUS). The results
+        include all of these loans, each at its own rate and term: any private loan at {fmtPct(D.PRIVATE_LOAN.rate, 2)} (average co-signed rate,
+        Credible 2025–26) over {D.PRIVATE_LOAN.term} years, unless a shorter loan term is chosen.
       </div>
     </div>
   );
@@ -412,7 +431,7 @@ function ResultsView({ result }) {
       <Section
         kicker="Section 02"
         title="Where the money goes"
-        dek={`Your net cost with interest is ${fmt$Full(r.totalAllIn)} — principal ${fmt$Full(r.principal)} plus ${fmt$Full(r.totalInterest)} in interest. ${r.totalAid > 0 ? `Of the ${fmt$Full(r.yearly.gross * r.yearsCount)} sticker price, ${fmt$Full(r.totalAid)} comes back as aid.` : `Sticker price comes to ${fmt$Full(r.yearly.gross * r.yearsCount)}.`}`}
+        dek={`Your net cost with interest is ${fmt$Full(r.totalAllIn)} — principal ${fmt$Full(r.principal)} plus ${fmt$Full(r.totalInterest)} in interest and fees. ${r.totalAid > 0 ? `Of the ${fmt$Full(r.yearly.gross * r.yearsCount)} sticker price, ${fmt$Full(r.totalAid)} comes back as aid.` : `Sticker price comes to ${fmt$Full(r.yearly.gross * r.yearsCount)}.`}`}
       >
         <div className="cost-row">
           <CostStack result={r} width={760} height={120} />

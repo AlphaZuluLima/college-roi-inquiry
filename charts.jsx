@@ -199,12 +199,12 @@ function Sankey({ result, height = 280, width = 760 }) {
     { label: "Tuition & fees", value: tuitionTot, color: "var(--accent)" },
     { label: "Room & board", value: rbTot, color: "var(--accent-2)" },
     { label: "Books & supplies", value: booksTot, color: "var(--accent-3)" },
-    ...(interest > 0 ? [{ label: "Loan interest", value: interest, color: "var(--warn)" }] : []),
+    ...(interest > 0 ? [{ label: "Interest & fees", value: interest, color: "var(--warn)" }] : []),
   ];
   const middle = [
     { label: "Grants & aid", value: aidTot, color: "var(--pos)" },
     { label: "Borrowed (principal)", value: loaned, color: "var(--ink-2)" },
-    { label: "Loan interest", value: interest, color: "var(--warn)" },
+    { label: "Interest & fees", value: interest, color: "var(--warn)" },
   ].filter(d => d.value > 0);
 
   const layoutCol = (items, total, x) => {
@@ -231,7 +231,7 @@ function Sankey({ result, height = 280, width = 760 }) {
   let midYAid = midNodes.find(n => n.label === "Grants & aid")?.y ?? 0;
   let midYPrin = midNodes.find(n => n.label === "Borrowed (principal)")?.y ?? 0;
 
-  const costItems = leftNodes.filter(n => n.label !== "Loan interest");
+  const costItems = leftNodes.filter(n => n.label !== "Interest & fees");
   for (const c of costItems) {
     const idx = leftNodes.indexOf(c);
     const toAid = c.h * aidShare;
@@ -250,8 +250,8 @@ function Sankey({ result, height = 280, width = 760 }) {
       leftYAccum[idx] += toPrin;
     }
   }
-  const intLeft = leftNodes.find(n => n.label === "Loan interest");
-  const intMid = midNodes.find(n => n.label === "Loan interest");
+  const intLeft = leftNodes.find(n => n.label === "Interest & fees");
+  const intMid = midNodes.find(n => n.label === "Interest & fees");
   if (intLeft && intMid) {
     flows.push({ x1: intLeft.x + 14, y1Top: intLeft.y, y1Bot: intLeft.y + intLeft.h,
                  x2: intMid.x, y2Top: intMid.y, y2Bot: intMid.y + intMid.h, color: intLeft.color });
@@ -337,7 +337,7 @@ function CostStack({ result, height = 110, width = 760 }) {
     { label: "Room & board", value: r.yearly.roomBoard * r.yearsCount, color: "var(--accent-2)" },
     { label: "Books & supplies", value: r.yearly.books * r.yearsCount, color: "var(--accent-3)" },
     { label: "Aid (offset)", value: -r.totalAid, color: "var(--pos)" },
-    { label: "Loan interest", value: r.totalInterest, color: "var(--warn)" },
+    { label: "Interest & fees", value: r.totalInterest, color: "var(--warn)" },
   ];
   const positives = items.filter(i => i.value > 0);
   const total = positives.reduce((a, n) => a + n.value, 0);

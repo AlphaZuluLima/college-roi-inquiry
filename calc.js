@@ -243,6 +243,20 @@
     return { paid, remaining: b };
   }
 
+  // A fixed-payment loan (Tiered Standard, or a private loan): the payment is fixed in nominal
+  // dollars, so it shrinks in real terms — deflated from the start of repayment to the middle of
+  // each payment year (the balance is already in today's dollars at that point).
+  function fixedPlan(balance, loanRate, term) {
+    const monthly = monthlyPayment(balance, loanRate, term);
+    const interest = totalLoanInterest(balance, loanRate, term);
+    const years = balance > 0 ? term : 0;
+    return {
+      monthlyPay: monthly, termYears: years, pslfForgiven: 0,
+      realPayments: Array.from({ length: years }, (_, k) => monthly * 12 / Math.pow(1 + D.INFLATION, k + 0.5)),
+      totalInterest: interest, totalAllIn: balance + interest,
+    };
+  }
+
   // Loan repayment for the balance entering repayment (today's dollars), `toRepay` years from now
   // (school years + grace). The Tiered Standard plan, or PSLF on RAP (PSLF_TERM years of
   // payments, then tax-free forgiveness), plus an informational RAP projection.
@@ -259,25 +273,17 @@
 
     // Tiered Standard: fixed nominal payment, so it shrinks in real terms over the loan.
     const term = standardTerm(loanTerm, nominal);
-    const stdMonthlyPay    = monthlyPayment(balance, loanRate, term);
-    const stdTotalInterest = totalLoanInterest(balance, loanRate, term);
-    const stdReal = Array.from({ length: balance > 0 ? term : 0 }, (_, k) => stdMonthlyPay * 12 / infl(k + 0.5));
+    const std = fixedPlan(balance, loanRate, term);
 
     // RAP (informational unless PSLF): first-year payment in today's dollars.
     const agi0 = agiNominalAt(0);
     const repayment = {
-      standard: { monthly: stdMonthlyPay, termYears: term, tiered: term === tieredStandardTerm(nominal), forgives: false },
+      standard: { monthly: std.monthlyPay, termYears: term, tiered: term === tieredStandardTerm(nominal), forgives: false },
       rap: { monthly: balance > 0 ? rapMonthly(agi0) / infl(toRepay + 0.5) : 0, termYears: RAP_TERM, forgives: true,
              ratePct: rapRatePct(agi0), agiNominal: agi0 },
     };
 
-    if (!pslf) {
-      return {
-        monthlyPay: stdMonthlyPay, termYears: term, realPayments: stdReal,
-        totalInterest: stdTotalInterest, totalAllIn: balance + stdTotalInterest,
-        pslfForgiven: 0, repayment,
-      };
-    }
+    if (!pslf) return { ...std, repayment };
 
     // PSLF: RAP payments (Tiered Standard payments don't qualify) for PSLF_TERM years, rising
     // with income, then the remaining balance is forgiven tax-free. A high earner may pay the
@@ -293,10 +299,10 @@
   }
 
   // Cash flows for one outcome (finish, or leave without a degree). "Borrow everything" model:
-  // the net cost of the years attended is financed as one lump loan taken when the student
-  // leaves school, so school years carry no income and no out-of-pocket cost — the cost enters
-  // only as loan payments afterwards. (In practice, students borrow incrementally and
-  // subsidized loans defer interest while in school.)
+  // the net cost of each year attended is borrowed that year (financing: student loans, then
+  // Parent PLUS, then a private loan) and repaid after leaving school, so school years carry no
+  // income and no out-of-pocket cost — the cost enters only as loan payments afterwards.
+  // (Not modeled: subsidized loans, which don't accrue interest while in school.)
   //
   // Everything is in constant (real) dollars:
   //   • Loan payments come from loanPlan as real amounts per repayment year (realPayments):
@@ -469,25 +475,66 @@
     };
   }
 
-  // How a dependent student's net cost (after grants and aid) would actually be paid each year
-  // under federal loan limits: the student's own Direct Loans first (annual and lifetime caps),
-  // then Parent PLUS (annual and lifetime caps), and anything left is a gap that federal loans
-  // don't cover (private loans — nearly always needing a co-signer — or savings and work).
-  // Informational: the ROI math still assumes everything is borrowed at the student loan rate.
+  // How a dependent student's yearly cost (after grants, aid and the AOTC) is financed under
+  // federal loan limits: the student's own Direct Loans first (annual and lifetime caps), then
+  // Parent PLUS (annual and lifetime caps), and anything left is a private loan (nearly always
+  // co-signed). Loan amounts are what is borrowed: origination fees come out of each
+  // disbursement, so covering $X takes X / (1 − fee); the limits apply to the amount borrowed.
   function fundingPlan(netByYear) {
     const F = D.FEDERAL_AID;
     let directUsed = 0, plusUsed = 0;
     const years = netByYear.map((n, y) => {
       const need = Math.max(0, n);
       const lvl = Math.min(y, F.directAnnual.length - 1);
-      const student = Math.min(need, F.directAnnual[lvl], Math.max(0, F.directAggregate - directUsed));
+      const student = Math.min(need / (1 - F.directFee), F.directAnnual[lvl], Math.max(0, F.directAggregate - directUsed));
       directUsed += student;
-      const plus = Math.min(need - student, F.plusAnnual, Math.max(0, F.plusLifetime - plusUsed));
+      let left = Math.max(0, need - student * (1 - F.directFee));
+      const plus = Math.min(left / (1 - F.plusFee), F.plusAnnual, Math.max(0, F.plusLifetime - plusUsed));
       plusUsed += plus;
-      return { year: y + 1, need, student, plus, gap: Math.max(0, need - student - plus) };
+      left = Math.max(0, left - plus * (1 - F.plusFee));
+      return { year: y + 1, need, student, plus, gap: left < 0.005 ? 0 : left };
     });
     const sum = (k) => years.reduce((a, r) => a + r[k], 0);
     return { years, totalNeed: sum("need"), totalStudent: sum("student"), totalPlus: sum("plus"), totalGap: sum("gap") };
+  }
+
+  // Financing the years attended: each year's cost split by fundingPlan into three loans, each
+  // accruing interest from its disbursement to repayment and repaid on its own terms —
+  //   • student Direct Loans: Tiered Standard (term by the student's balance), or RAP under PSLF
+  //   • Parent PLUS: 9.07% + 4.228% fee; Tiered Standard only (PLUS loans made from July 2026
+  //     can't use RAP, so PSLF never applies), term by the parent's balance; deferred while the
+  //     student is enrolled + 6 months
+  //   • private: D.PRIVATE_LOAN rate and term (or the chosen term)
+  // All three are the household's cost, so every payment counts in the cash flows.
+  // loanRate is the rate for the student's own loans (the "Loan rate" input).
+  function financing(costsByYear, loanRate, loanTerm, agiAt, pslf, toRepay) {
+    const F = D.FEDERAL_AID, P = D.PRIVATE_LOAN;
+    const fund = fundingPlan(costsByYear);
+    const col = (k) => fund.years.map(y => y[k]);
+    const nominalOf = (b) => b * Math.pow(1 + D.INFLATION, toRepay);
+    const privateTerm = Number(loanTerm) > 0 ? Number(loanTerm) : P.term;
+    const parts = [
+      { kind: "student", rate: loanRate,   disbursed: col("student") },
+      { kind: "plus",    rate: F.plusRate, disbursed: col("plus") },
+      { kind: "private", rate: P.rate,     disbursed: col("gap") },
+    ].map(p => {
+      const borrowed = p.disbursed.reduce((a, v) => a + v, 0);
+      const balance = balanceAtRepayment(p.disbursed, p.rate);
+      const plan = p.kind === "student" ? loanPlan(balance, p.rate, loanTerm, agiAt, pslf, toRepay)
+        : p.kind === "plus" ? fixedPlan(balance, p.rate, standardTerm(loanTerm, nominalOf(balance)))
+        : fixedPlan(balance, p.rate, privateTerm);
+      return { kind: p.kind, rate: p.rate, borrowed, balance, ...plan };
+    });
+    const student = parts[0];
+    const loans = parts.filter(p => p.borrowed > 0);
+    const termYears = Math.max(0, ...loans.map(l => l.realPayments.length));
+    const realPayments = Array.from({ length: termYears }, (_, k) => loans.reduce((a, l) => a + (l.realPayments[k] || 0), 0));
+    const sum = (k) => loans.reduce((a, l) => a + l[k], 0);
+    return {
+      fund, loans, student, realPayments, termYears,
+      balance: sum("balance"), monthlyPay: sum("monthlyPay"), totalAllIn: sum("totalAllIn"),
+      pslfForgiven: student.pslfForgiven, repayment: student.repayment,
+    };
   }
 
   // The "My chance of finishing" input: a 0–1 override, or empty/null for the default.
@@ -528,8 +575,8 @@
     const pslf = !!opts.pslf;
     // Year-by-year borrowing (net of AOTC in the first AOTC_MAX_YEARS years), accruing interest.
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearly.net - (y < AOTC_MAX_YEARS ? aotcAnnual : 0));
-    const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
-    const loan = loanPlan(balance, loanRate, loanTerm, degreeAgi, pslf, yearsCount + D.LOAN_GRACE_YEARS);
+    const loan = financing(costsFor(yearsCount), loanRate, loanTerm, degreeAgi, pslf, yearsCount + D.LOAN_GRACE_YEARS);
+    const balance = loan.balance;
     const discount = opts.discountRate ?? 0.03;
     const hsLivingCost = () => yearly.roomBoard;
 
@@ -542,8 +589,7 @@
     const earlyShare = finishChanceDefault < 1 && Number.isFinite(retention)
       ? clamp((1 - retention) / (1 - finishChanceDefault), 0, 1) : 1;
     const leaver = (years) => {
-      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm,
-        someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
+      const l = financing(costsFor(years), loanRate, loanTerm, someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
     const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
@@ -555,7 +601,7 @@
     const completion = completionSummary(finishChance, finishChanceDefault, opts.finishChance, finisher, leavers, yearsCount, discount, "school");
 
     const monthlyIncomeYr1 = expectedAnnual(0) / 12;
-    const debtBurden = loan.monthlyPay / Math.max(1, monthlyIncomeYr1);
+    const debtBurden = loan.student.monthlyPay / Math.max(1, monthlyIncomeYr1); // student's own loans only
 
     return {
       school, program,
@@ -564,7 +610,7 @@
       // principal = amount borrowed; totalInterest includes interest accrued in school + grace.
       principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
       balanceAtRepayment: balance,
-      funding: fundingPlan(Array(yearsCount).fill(yearly.net)),
+      funding: loan.fund, loans: loan.loans,
       incomeBracket: opts.incomeBracket ?? null,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
@@ -619,15 +665,15 @@
 
     const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearNet(y));
-    const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
     const toRepay = yearsCount + D.LOAN_GRACE_YEARS;
-    const loan = loanPlan(balance, loanRate, loanTerm, degreeAgi, pslf, toRepay);
+    const loan = financing(costsFor(yearsCount), loanRate, loanTerm, degreeAgi, pslf, toRepay);
+    const balance = loan.balance;
 
     // Direct 4-year at transfer school for comparison (same residency/living/aid/AOTC/PSLF as univ phase)
     const directAotc          = Math.min(univYearly.net, aotcForYear(opts.incomeBracket, univYearly)) * 4;
     const directNetCost       = univYearly.net * 4 - directAotc;
     const directPrincipal     = directNetCost;
-    const directLoan          = loanPlan(balanceAtRepayment(Array(4).fill(univYearly.net - directAotc / 4), loanRate), loanRate, loanTerm, degreeAgi, pslf, toRepay);
+    const directLoan          = financing(Array(4).fill(univYearly.net - directAotc / 4), loanRate, loanTerm, degreeAgi, pslf, toRepay);
     const directMonthlyPay    = directLoan.monthlyPay;
     const directTotalInterest = Math.max(0, directLoan.totalAllIn - directPrincipal);
     const directTotalAllIn    = directLoan.totalAllIn;
@@ -650,8 +696,7 @@
     const earlyShare = Number.isFinite(ccRetention) ? clamp((1 - ccRetention) / (1 - pT), 0, 1) : 1;
     const scale = finishChanceDefault < 1 ? (1 - finishChance) / (1 - finishChanceDefault) : 0;
     const leaver = (years) => {
-      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm,
-        someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
+      const l = financing(costsFor(years), loanRate, loanTerm, someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
     const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
@@ -682,7 +727,7 @@
     const school = { ...univ, short: `${cc.short}→${univ.short}`, _is2plus2: true };
 
     const monthlyIncomeYr1 = expectedAnnual(0) / 12;
-    const debtBurden = loan.monthlyPay / Math.max(1, monthlyIncomeYr1);
+    const debtBurden = loan.student.monthlyPay / Math.max(1, monthlyIncomeYr1); // student's own loans only
 
     return {
       // 2+2-specific
@@ -694,7 +739,7 @@
       totalSticker, totalAid, netCost,
       principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
       balanceAtRepayment: balance,
-      funding: fundingPlan([ccYearly.net, ccYearly.net, univYearly.net, univYearly.net]),
+      funding: loan.fund, loans: loan.loans,
       incomeBracket: opts.incomeBracket ?? null,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,

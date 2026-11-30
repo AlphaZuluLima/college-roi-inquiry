@@ -10528,6 +10528,7 @@ const FEDERAL_AID = {
   directSubAnnual:   [3500, 4500, 5500, 5500],
   directAggregate:   31000,
   directSubAggregate: 23000,
+  directFee:         0.01057, // origination fee, loans first disbursed 10/1/2026–9/30/2027 (FSA GENERAL-26-28)
   // Parent PLUS (new borrowers from July 1, 2026)
   plusAnnual:   20000,
   plusLifetime: 65000,
@@ -10540,6 +10541,11 @@ const FEDERAL_AID = {
   verificationShare: "about 1 in 5 to 1 in 3",
   privateCosignedShare: 0.92,
 };
+// Private student loans for any cost federal loans don't cover. Rate: Credible marketplace average
+// fixed rate for co-signed applicants, Nov 2025–Oct 2026 (94% of applicants had a co-signer).
+// Term: 10 years, a common private-loan term (lenders offer roughly 5–20). Interest accrues while
+// in school (deferred repayment); not eligible for RAP or PSLF.
+const PRIVATE_LOAN = { rate: 0.0784, term: 10 };
 const SP500_REAL_RETURN    = 0.07;
 // Long-run CPI inflation assumption, used only to convert fixed nominal loan payments into the
 // constant (real) dollars the rest of the model uses. Fed targets 2% PCE inflation; CPI has
@@ -10590,7 +10596,7 @@ const LATE_CAREER_START    = 30;   // work years after graduation
 const LATE_CAREER_GROWTH   = 0.01;
 
 window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
-  SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE,
+  SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE, PRIVATE_LOAN,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
   FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
   MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH,

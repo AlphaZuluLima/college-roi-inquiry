@@ -46,6 +46,8 @@ function check(label, ok, detail) {
   results.push(!!ok);
 }
 const close = (a, b) => Math.abs(a - b) < 0.01;
+// The student's own federal loan within a result (the rest is Parent PLUS / private).
+const S = (r) => r.loans.find(l => l.kind === "student");
 
 // #3 + anchoring: Scorecard-backed salaries keep the program's growth rate, and sal2yr sits at
 // career index 1.5 (2nd calendar year after completion).
@@ -75,8 +77,8 @@ for (const scenario of ["base", "optimistic", "pessimistic"]) {
     close(p22.salStart, std.salStart) && close(p22.salMid, std.salMid) && close(p22.empRate, std.empRate),
     `empRate ${p22.empRate.toFixed(3)} vs ${std.empRate.toFixed(3)}`);
   check(`2+2 applies AOTC and PSLF (${scenario})`,
-    p22.totalAotc > 0 && p22.pslf === true && close(p22.monthlyPay, std.monthlyPay),
-    `AOTC ${p22.totalAotc} · PSLF payment ${Math.round(p22.monthlyPay)}/mo`);
+    p22.totalAotc > 0 && p22.pslf === true && close(S(p22).monthlyPay, S(std).monthlyPay),
+    `AOTC ${p22.totalAotc} · student's PSLF payment ${Math.round(S(p22).monthlyPay)}/mo`);
 }
 
 // #4: RAP rate brackets ($10,001–$20,000 → 1%, …, over $100,000 → 10%) and $10/mo minimum.
@@ -110,16 +112,16 @@ for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001,
   check("Tiered Standard tiers: <$25k 10y · <$50k 15y · <$100k 20y · else 25y",
     [T(24999), T(25000), T(49999), T(50000), T(99999), T(100000)].join() === "10,15,15,20,20,25",
     [T(24999), T(25000), T(49999), T(50000), T(99999), T(100000)].join(" / "));
-  const auto = withSalary(60000, { loanTerm: "auto" });
-  const nominal = auto.balanceAtRepayment * Math.pow(1 + W.ROI_DATA.INFLATION, 4 + W.ROI_DATA.LOAN_GRACE_YEARS);
-  check("Default term follows the tier for the (nominal) balance",
-    auto.loanTerm === T(nominal), `UVA no aid: $${Math.round(nominal)} nominal → ${auto.loanTerm} yrs`);
+  const auto = S(withSalary(60000, { loanTerm: "auto" }));
+  const nominal = auto.balance * Math.pow(1 + W.ROI_DATA.INFLATION, 4 + W.ROI_DATA.LOAN_GRACE_YEARS);
+  check("Default term follows the tier for the student's (nominal) balance",
+    auto.termYears === T(nominal), `UVA no aid: student owes $${Math.round(nominal)} nominal → ${auto.termYears} yrs`);
   check("A shorter chosen term is kept; a longer one is capped at the tier",
-    withSalary(60000, { loanTerm: 10 }).loanTerm === 10 && withSalary(60000, { loanTerm: 25 }).loanTerm === T(nominal));
-  const zero = withSalary(60000, { loanRate: 0 });
+    S(withSalary(60000, { loanTerm: 10 })).termYears === 10 && S(withSalary(60000, { loanTerm: 25 })).termYears === T(nominal));
+  const zero = S(withSalary(60000, { loanRate: 0 }));
   check("0% loan rate is honoured (not replaced by the default)",
-    close(zero.monthlyPay, zero.balanceAtRepayment / (zero.loanTerm * 12)) && zero.balanceAtRepayment < zero.principal,
-    `$${zero.monthlyPay.toFixed(0)}/mo on $${Math.round(zero.balanceAtRepayment)}`);
+    close(zero.monthlyPay, zero.balance / (zero.termYears * 12)) && zero.balance < zero.borrowed,
+    `$${zero.monthlyPay.toFixed(0)}/mo on $${Math.round(zero.balance)}`);
 }
 
 // RAP month-by-month rules: unpaid interest is waived; principal falls by at least min($50, payment).
@@ -136,14 +138,14 @@ for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001,
 
 // PSLF runs on RAP: payments rise with income; the rest is forgiven after 10 years.
 {
-  const hi = withSalary(400000, { pslf: true });
-  check("PSLF high earner: loan repaid before 10 years, nothing forgiven",
-    hi.loanTerm < 10 && close(hi.pslfForgiven, 0), `${hi.loanTerm} yrs · forgiven $${Math.round(hi.pslfForgiven)}`);
-  const lo = withSalary(45000, { pslf: true });
+  const hi = S(withSalary(400000, { pslf: true }));
+  check("PSLF high earner: student loan repaid before 10 years, nothing forgiven",
+    hi.termYears < 10 && close(hi.pslfForgiven, 0), `${hi.termYears} yrs · forgiven $${Math.round(hi.pslfForgiven)}`);
+  const loR = withSalary(45000, { pslf: true }), lo = S(loR);
   const infl = W.ROI_DATA.INFLATION, toRepay = 4 + W.ROI_DATA.LOAN_GRACE_YEARS;
   check("PSLF low earner: first-year RAP payment, rest forgiven",
     close(lo.monthlyPay, C.rapMonthly(45000 * Math.pow(1 + infl, toRepay + 0.5)) / Math.pow(1 + infl, toRepay + 0.5)) &&
-    lo.loanTerm === 10 && lo.pslfForgiven > 0,
+    lo.termYears === 10 && lo.pslfForgiven > 0 && close(loR.pslfForgiven, lo.pslfForgiven),
     `pays $${lo.monthlyPay.toFixed(0)}/mo · forgiven $${Math.round(lo.pslfForgiven)} (today's $)`);
 }
 
@@ -260,10 +262,10 @@ for (const [label, args, perYear, total] of [
   // Loan: independent month-by-month nominal simulation vs. the model's real repayment total.
   // Disburse each year's cost (grown by inflation) at the start of the year, accrue interest
   // monthly through school + 6-month grace, amortize over 10 years, deflate each payment to today.
-  const r = 0.0639, pi = R.INFLATION, cost = 30000, years = 4;
+  const r = 0.0639, pi = R.INFLATION, cost = 5000, years = 4, fee = R.FEDERAL_AID.directFee;
   let bal = 0;
   for (let m = 0; m < (years + R.LOAN_GRACE_YEARS) * 12; m++) {
-    if (m % 12 === 0 && m / 12 < years) bal += cost * Math.pow(1 + pi, m / 12);
+    if (m % 12 === 0 && m / 12 < years) bal += cost / (1 - fee) * Math.pow(1 + pi, m / 12);
     bal *= 1 + r / 12;
   }
   const pay = C.monthlyPayment(bal, r, 10);
@@ -276,7 +278,7 @@ for (const [label, args, perYear, total] of [
     Math.abs(lr.totalRepaidReal / realSim - 1) < 0.015,
     `model $${Math.round(lr.totalRepaidReal)} vs simulation $${Math.round(realSim)} (borrowed $${lr.principal})`);
   check("In-school interest raises the balance above the amount borrowed",
-    lr.balanceAtRepayment > lr.principal * 1.1, `$${lr.principal} borrowed → $${Math.round(lr.balanceAtRepayment)} at repayment (today's $)`);
+    lr.balanceAtRepayment > lr.principal / (1 - fee) * 1.05 && lr.loans.length === 1, `$${lr.principal} borrowed → $${Math.round(lr.balanceAtRepayment)} at repayment (today's $)`);
 
   // Scenario multiplier scales every earnings path.
   const base = { schoolId: "george-mason-university", programId: "economics", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
@@ -297,7 +299,7 @@ for (const [label, args, perYear, total] of [
     fp.years.map(y => y.student).join(" / "));
   check("Parent PLUS capped at $20k/yr and $65k lifetime; remainder is the gap",
     fp.years.map(y => y.plus).join() === "20000,20000,20000,5000" && fp.totalPlus === F.plusLifetime &&
-    close(fp.totalGap, 160000 - 27000 - 65000),
+    close(fp.totalGap, 160000 - 27000 * (1 - F.directFee) - 65000 * (1 - F.plusFee)),
     `PLUS ${fp.years.map(y => y.plus).join("/")} · gap $${fp.totalGap}`);
   const six = C.fundingPlan(Array(6).fill(10000));
   check("Student loans stop at the $31k lifetime cap", six.totalStudent === F.directAggregate,
@@ -308,6 +310,29 @@ for (const [label, args, perYear, total] of [
     residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0652 });
   check("Results include the funding plan (UVA, no aid)", u.funding && close(u.funding.totalNeed, u.yearly.net * 4),
     `need $${Math.round(u.funding.totalNeed)} · student $${u.funding.totalStudent} · PLUS $${u.funding.totalPlus} · gap $${Math.round(u.funding.totalGap)}`);
+}
+
+// Financing: cost beyond the student's federal loans goes to Parent PLUS, then a private loan.
+{
+  const F = W.ROI_DATA.FEDERAL_AID, P = W.ROI_DATA.PRIVATE_LOAN, T = C.tieredStandardTerm;
+  const opts = { schoolId: "university-of-virginia-main-campus", programId: "liberal-arts", residency: "out", years: 4,
+    living: "on-campus", aid: 0, loanRate: 0.0652, finishChance: 1 };
+  const u = C.computeROI(opts), up = C.computeROI({ ...opts, pslf: true });
+  const by = (r, k) => r.loans.find(l => l.kind === k);
+  check("Expensive school: student loans, Parent PLUS and a private loan, each at its own rate",
+    by(u, "student").borrowed === u.funding.totalStudent && close(by(u, "plus").borrowed, u.funding.totalPlus) &&
+    close(by(u, "private").borrowed, u.funding.totalGap) && by(u, "plus").rate === F.plusRate && by(u, "private").rate === P.rate,
+    u.loans.map(l => `${l.kind} $${Math.round(l.borrowed)} @ ${(l.rate * 100).toFixed(2)}%`).join(" · "));
+  const infl = Math.pow(1 + W.ROI_DATA.INFLATION, 4 + W.ROI_DATA.LOAN_GRACE_YEARS);
+  check("Parent PLUS: Tiered Standard by the parent's balance, even with PSLF",
+    by(up, "plus").termYears === T(by(up, "plus").balance * infl) && by(up, "plus").pslfForgiven === 0 &&
+    by(up, "private").termYears === P.term,
+    `PLUS ${by(up, "plus").termYears} yrs on $${Math.round(by(up, "plus").balance * infl)} nominal · private ${by(up, "private").termYears} yrs`);
+  check("Cash flows include every loan's payments",
+    close(u.totalRepaidReal, u.loans.reduce((a, l) => a + l.realPayments.reduce((x, y) => x + y, 0), 0)));
+  check("Fees: amounts borrowed exceed the cost they cover",
+    u.funding.totalStudent + u.funding.totalPlus + u.funding.totalGap > u.funding.totalNeed,
+    `borrow $${Math.round(u.funding.totalStudent + u.funding.totalPlus + u.funding.totalGap)} for $${Math.round(u.funding.totalNeed)}`);
 }
 
 // Completion risk: results are the probability-weighted average of finishing and leaving.
@@ -353,9 +378,9 @@ for (const [label, args, perYear, total] of [
 
 // #8: PSLF (RAP) payments follow income: they rise as the salary climbs.
 {
-  const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
+  const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "social-work",
     residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanRate: 0.0639, finishChance: 1 });
-  const pay = p.series.slice(4, 4 + p.loanTerm).map(s => s.degreeExpense);
+  const pay = S(p).realPayments;
   check("PSLF payments rise with income (real terms)", pay.every((v, i) => i === 0 || v >= pay[i - 1] - 0.01) && pay[pay.length - 1] > pay[0] * 1.2,
     `$${Math.round(pay[0])}/yr in year 1 → $${Math.round(pay[pay.length - 1])}/yr in year ${pay.length}`);
 }

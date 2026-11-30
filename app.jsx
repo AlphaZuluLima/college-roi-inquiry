@@ -318,7 +318,7 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
           <Segment value={inputs.loanTerm} onChange={(v) => setInput("loanTerm", v)}
                    options={[["auto", "Auto"], [10, "10y"], [15, "15y"], [20, "20y"], [25, "25y"]]} />
         </Field>
-        <Field label={<span>Loan rate <Info source={D.SOURCES.loanRate} detail="2026–27 federal Direct Loan rate for undergraduates is 6.52% (Parent PLUS: 9.07% + 4.228% fee). Override below." /></span>}>
+        <Field label={<span>Loan rate <Info source={D.SOURCES.loanRate} detail="Rate on the student's own federal loans: 6.52% for 2026–27 (plus a 1.057% fee). Cost beyond the student loan limits is financed automatically with Parent PLUS (9.07% + 4.228% fee) and then a private loan (7.84%); see How you'd pay for it. Override the student rate below." /></span>}>
           <NumInput
             value={inputs.loanRate === "" ? "" : Math.round(inputs.loanRate * 10000) / 100}
             onChange={(v) => setInput("loanRate", v === "" ? "" : v / 100)}
