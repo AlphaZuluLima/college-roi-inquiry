@@ -101,4 +101,45 @@ for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001,
     `pays $${lo.monthlyPay.toFixed(0)}/mo · forgiven $${lo.pslfForgiven.toFixed(0)}`);
 }
 
+// #6: AOTC per IRS Pub 970 — 100% of first $2,000 + 25% of next $2,000 of qualified expenses,
+// max 4 years, 40% (refundable part only) for the <$30k bracket, $0 for $110k+.
+// Scholarship election: aid goes to room & board ($12,000 here) first, so
+// qualified = tuition + books − max(0, aid − room & board).
+function aotcCase({ tuition, books = 0, aid = 0, bracket, years = 4, living = "on-campus" }) {
+  const base = C.getSchool("university-of-virginia-main-campus");
+  const sch = { ...base, id: "aotc-test", tuition_in: tuition, books, room_board: 12000 };
+  return C.computeROI({
+    schoolId: "aotc-test", programId: "liberal-arts",
+    getSchool: (id) => id === "aotc-test" ? sch : C.getSchool(id),
+    residency: "in", years, living, livingExpenses: 0, aid, incomeBracket: bracket, loanTerm: 10, loanRate: 0.0639,
+  });
+}
+for (const [label, args, perYear, total] of [
+  ["full credit at high tuition",            { tuition: 20000, bracket: 1 },              2500, 10000],
+  ["4-year limit on a 6-year degree",        { tuition: 20000, bracket: 1, years: 6 },    2500, 10000],
+  ["<$30k gets refundable 40% only",         { tuition: 20000, bracket: 0 },              1000,  4000],
+  ["$110k+ gets nothing (option a)",         { tuition: 20000, bracket: 4 },                 0,     0],
+  ["low tuition: 100% of first $2,000",      { tuition: 1500, bracket: 2 },               1500,  6000],
+  ["partial: $2,000 + 25% of next $1,000",   { tuition: 2500, books: 500, bracket: 2 },   2250,  9000],
+  ["aid below room & board: full credit",    { tuition: 9000, books: 1000, aid: 7000, bracket: 1 },  2500, 10000],
+  ["aid beyond R&B reduces qualified",       { tuition: 9000, books: 1000, aid: 20000, bracket: 1 }, 2000,  8000],
+  ["aid beyond R&B covers tuition+books",    { tuition: 9000, books: 1000, aid: 25000, bracket: 1 },    0,     0],
+  ["<$30k with big grant: refundable $1,000", { tuition: 9000, books: 1000, aid: 15000, bracket: 0 }, 1000,  4000],
+  ["with parents: no R&B, aid hits tuition", { tuition: 9000, books: 1000, aid: 8500, bracket: 1, living: "with-parents" }, 1500, 6000],
+  ["manual income → $0",                     { tuition: 20000, bracket: null },              0,     0],
+]) {
+  const r = aotcCase(args);
+  check(`AOTC: ${label}`, close(r.aotcAnnual, perYear) && close(r.totalAotc, total),
+    `got $${r.aotcAnnual}/yr · total $${r.totalAotc}`);
+}
+{
+  const p = C.compute2plus2({ ccId, univId: "university-of-virginia-main-campus", programId: "computer-science",
+    incomeBracket: 1, aidCC: 0, aidUniv: 0, loanTerm: 10, loanRate: 0.0639 });
+  const cc = C.getSchool(ccId);
+  const ccQual = cc.tuition_in + (cc.books || 0);
+  const ccExpected = 2 * (Math.min(ccQual, 2000) + 0.25 * Math.min(Math.max(ccQual - 2000, 0), 2000));
+  check("2+2 AOTC computed per school", close(p.ccAotc, ccExpected) && close(p.univAotc, 5000) && close(p.directAotc, 10000),
+    `CC $${p.ccAotc} (qualified $${ccQual}/yr) · univ $${p.univAotc} · direct $${p.directAotc}`);
+}
+
 process.exit(results.every(Boolean) ? 0 : 1);

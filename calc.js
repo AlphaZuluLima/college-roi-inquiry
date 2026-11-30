@@ -80,16 +80,40 @@
          : 1.0;
   }
 
-  // AOTC: up to $2,500/yr tax credit for first 5 years of post-secondary study (OBBBA).
-  // Bracket 0 (<$30k): $1,500 (40% refundable cap raised by OBBBA; reliable even at near-zero tax liability).
-  // Brackets 1–3 ($30k–$110k): $2,500 (full credit; OBBBA phaseout $80k–$100k single,
-  //   $160k–$200k MFJ; most families in this range file MFJ and qualify fully).
-  // Bracket 4 ($110k+): $0 (above single phaseout ceiling of $100k; MFJ varies but unknown filing status).
-  // Manual (null): $0 (user controls aid directly).
-  const AOTC_BY_BRACKET = [1500, 2500, 2500, 2500, 0];
-  const AOTC_MAX_YEARS  = 5;
-  function aotcForBracket(incomeBracket) {
-    return (incomeBracket != null && incomeBracket >= 0) ? (AOTC_BY_BRACKET[incomeBracket] ?? 0) : 0;
+  // American Opportunity Tax Credit (IRS Pub 970, 2025 — rules unchanged by OBBBA except the
+  // SSN/EIN filing requirements noted below).
+  //   • Credit = 100% of the first $2,000 + 25% of the next $2,000 of qualified expenses
+  //     → max $2,500 per student per year.
+  //   • Qualified expenses = tuition, required fees, books/supplies/equipment — NOT room and
+  //     board — reduced by tax-free grants/scholarships (incl. Pell).
+  //   • Claimable for at most 4 tax years per student (first 4 years of postsecondary study).
+  //   • 40% is refundable (max $1,000); the rest only offsets income tax owed.
+  //   • MAGI phase-out: $80k–$90k single/HoH, $160k–$180k married filing jointly.
+  // Share of the computed credit a family actually receives, by income bracket:
+  //   Bracket 0 (<$30k): 40% — little or no income tax, so only the refundable part (≤ $1,000).
+  //   Brackets 1–3 ($30k–$110k): 100% — assumes parents file jointly (MFJ phase-out starts $160k).
+  //   Bracket 4 ($110k+): 0% — conservative: single filers are fully phased out, and the bracket
+  //     is open-ended, so MFJ families above $180k get nothing. (MFJ families at $110k–$160k
+  //     would in fact get the full credit.)
+  //   Manual (null): 0% (user controls aid directly).
+  // Not modeled: from tax year 2026 the claimant (and a dependent student) needs a work-valid SSN,
+  // and Form 8863 requires the school's EIN.
+  const AOTC_SHARE_BY_BRACKET = [0.4, 1, 1, 1, 0];
+  const AOTC_MAX_YEARS        = 4;
+  // Annual AOTC for one year at a school.
+  // Assumes the family makes the Pub 970 scholarship election: grant aid is applied to room and
+  // board first (that portion is reported as the student's taxable income — usually taxed at 0%
+  // for low-income students, under the standard deduction), and only aid beyond room and board
+  // reduces qualified expenses. So qualified = tuition + books − max(0, aid − room & board).
+  // Living with parents has no room-and-board cost to absorb aid (unless personal expenses are
+  // entered), so aid then reduces tuition directly.
+  function aotcForYear(incomeBracket, yearly) {
+    const share = (incomeBracket != null && incomeBracket >= 0) ? (AOTC_SHARE_BY_BRACKET[incomeBracket] ?? 0) : 0;
+    if (share === 0) return 0;
+    const aidToTuition = Math.max(0, (Number(yearly.aid) || 0) - (Number(yearly.roomBoard) || 0));
+    const qualified = Math.max(0, (Number(yearly.tuition) || 0) + (Number(yearly.books) || 0) - aidToTuition);
+    const credit = Math.min(qualified, 2000) + 0.25 * clamp(qualified - 2000, 0, 2000);
+    return credit * share;
   }
 
   // Start and mid-career (≈ work year 10) salary for a school × program.
@@ -258,7 +282,7 @@
     const totalSticker = yearly.gross * yearsCount;
     const totalAid = yearly.aid * yearsCount;
 
-    const aotcAnnual = aotcForBracket(opts.incomeBracket);
+    const aotcAnnual = aotcForYear(opts.incomeBracket, yearly);
     const totalAotc = aotcAnnual * Math.min(yearsCount, AOTC_MAX_YEARS);
     const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
 
@@ -315,12 +339,13 @@
     const univYearly = annualCost(univ, { residency: opts.residencyUniv ?? "in", living: opts.livingUniv ?? "on-campus",    aid: opts.aidUniv ?? 0, livingExpenses: opts.livingExpensesUniv ?? 0 });
     const yearsCount = 4;
 
-    // AOTC applies to all four years (within the AOTC_MAX_YEARS limit). The credit is capped at
-    // each phase's net cost so a cheap CC phase can't produce a negative cost.
-    const aotcAnnual = aotcForBracket(opts.incomeBracket);
-    const ccAotc     = Math.min(ccYearly.net,   aotcAnnual) * 2;
-    const univAotc   = Math.min(univYearly.net, aotcAnnual) * 2;
+    // AOTC for all four years (= AOTC_MAX_YEARS), computed separately for each school's costs.
+    // With the scholarship election the credit can exceed a year's net cost (aid already covers
+    // everything), so cap it at net to keep phase costs non-negative.
+    const ccAotc     = Math.min(ccYearly.net,   aotcForYear(opts.incomeBracket, ccYearly))   * 2;
+    const univAotc   = Math.min(univYearly.net, aotcForYear(opts.incomeBracket, univYearly)) * 2;
     const totalAotc  = ccAotc + univAotc;
+    const aotcAnnual = totalAotc / 4; // average per year, for display
 
     const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
     const loanTerm = Number(opts.loanTerm) || 10;
@@ -338,7 +363,7 @@
     const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
 
     // Direct 4-year at transfer school for comparison (same residency/living/aid/AOTC/PSLF as univ phase)
-    const directAotc          = Math.min(univYearly.net, aotcAnnual) * 4;
+    const directAotc          = Math.min(univYearly.net, aotcForYear(opts.incomeBracket, univYearly)) * 4;
     const directNetCost       = univYearly.net * 4 - directAotc;
     const directPrincipal     = directNetCost;
     const directLoan          = loanPlan(directPrincipal, loanRate, loanTerm, salStart, pslf);

@@ -187,12 +187,14 @@ When student withdraws:
 ### Education Tax Credits (2025–2026)
 | | AOTC | LLC |
 |---|---|---|
-| Max credit | $2,500/student | $3,000/return (OBBBA ↑ from $2,000) |
+| Max credit | $2,500/student (100% of first $2,000 + 25% of next $2,000) | $3,000/return (OBBBA ↑ from $2,000) |
 | Refundable | 40% (up to $1,000) | No |
-| Year limit | First 5 years (OBBBA ↑ from 4) | Unlimited |
-| Income phaseout (single) | $90k–$110k | $80k–$90k |
-| Income phaseout (MFJ) | $180k–$220k | $160k–$180k |
-| Covers | Tuition, fees, books, supplies | Tuition, fees, credentialing |
+| Year limit | 4 tax years, first 4 years of postsecondary study only | Unlimited |
+| Income phaseout (single) | $80k–$90k | $80k–$90k |
+| Income phaseout (MFJ) | $160k–$180k | $160k–$180k |
+| Covers | Tuition, fees, books, supplies (not room & board), net of tax-free grants incl. Pell | Tuition, fees, credentialing |
+
+*AOTC column verified against IRS Pub 970 (2025) on 2026-11-29. OBBBA did not change the AOTC amount, refundability, year limit or phase-out; it added a work-valid SSN requirement (from tax year 2026) and requires the school's EIN on Form 8863. The LLC column has not been re-verified; its $3,000 / OBBBA claim is suspect for the same reason.*
 
 **AOTC/scholarship election**: IRS Pub 970 allows electing to include otherwise tax-free scholarship in taxable income to increase QHEEs for AOTC. Almost always worth analyzing — most preparers miss it.
 
