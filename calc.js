@@ -7,8 +7,14 @@
 
   const HORIZON_YEARS = 50;
   const PSLF_TERM    = 10;    // years of qualifying payments before forgiveness
-  const IBR_FPL_150  = 23475; // 150% of 2025 federal poverty line, single filer
   const RAP_MIN_MONTHLY = 10; // RAP minimum payment, $/month
+  const RAP_PRINCIPAL_MATCH = 50; // RAP: principal falls by at least min($50, payment) each month
+  const RAP_TERM     = 30;    // RAP forgives any balance after 360 payments
+  // Tiered Standard plan, the only fixed plan for loans first disbursed on/after July 1, 2026
+  // (P.L. 119-21): the term is set by the balance entering repayment — under $25,000 → 10 yrs,
+  // $25,000–$49,999 → 15, $50,000–$99,999 → 20, $100,000+ → 25 (NCLC, July 2026). Its payments
+  // do not count toward PSLF. Thresholds are nominal dollars (no inflation indexing in the law).
+  const TIERED_STANDARD = [[25000, 10], [50000, 15], [100000, 20], [Infinity, 25]];
 
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
 
@@ -190,66 +196,99 @@
     return program.typical_years === 2 ? E.associate : E.bachelor;
   }
 
-  // Loan repayment for a lump-sum principal taken at graduation: the standard plan, or PSLF
-  // (IBR payments for PSLF_TERM years, then tax-free forgiveness), plus informational
-  // IBR / RAP projections. salStart (year-1 salary) is the AGI proxy.
-  function loanPlan(principal, loanRate, loanTerm, salStart, pslf) {
-    const stdMonthlyPay    = monthlyPayment(principal, loanRate, loanTerm);
-    const stdTotalInterest = totalLoanInterest(principal, loanRate, loanTerm);
+  // Loan inputs: blank/invalid → default, but 0% is a real rate (a family loan, or paying cash).
+  function resolveLoanRate(v) {
+    const n = Number(v);
+    return (v === "" || v == null || !Number.isFinite(n) || n < 0) ? D.FED_LOAN_RATE : n;
+  }
+  // Tiered Standard term for a nominal balance entering repayment.
+  function tieredStandardTerm(nominalBalance) {
+    return TIERED_STANDARD.find(([limit]) => nominalBalance < limit)[1];
+  }
+  // Standard-plan term: "auto" (or blank) = the Tiered Standard term for the balance. A chosen
+  // term may be shorter (paying faster is always allowed) but not longer than the tier allows.
+  function standardTerm(choice, nominalBalance) {
+    const tier = tieredStandardTerm(nominalBalance);
+    const n = Number(choice);
+    return choice === "auto" || choice == null || choice === "" || !(n > 0) ? tier : Math.min(n, tier);
+  }
 
-    // Repayment plan projections (informational — shown alongside result, not used in series).
-    //
-    // IBR (new): 10% of income above 150% FPL, but never more than the 10-year standard payment
-    // (computed on the balance when entering IBR). A borrower who hits the cap is effectively on
-    // the 10-year standard schedule: the loan is paid off in 10 years and nothing is forgiven.
-    const std10MonthlyPay = monthlyPayment(principal, loanRate, 10);
-    const ibrUncapped     = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
-    const ibrCapped       = principal > 0 && ibrUncapped >= std10MonthlyPay;
-    const ibrNewMonthly   = ibrCapped ? std10MonthlyPay : ibrUncapped;
-    //
-    // RAP: a flat % of the whole AGI by bracket — $10,001–$20,000 → 1%, $20,001–$30,000 → 2%, …,
-    // $90,001–$100,000 → 9%, over $100,000 → 10% — with a $10/month minimum payment.
-    // NOTE: RAP also specifies a $50/month reduction per dependent, which is omitted here because
-    // household size is unknown. RAP payments are overstated for borrowers with dependents.
-    const rapRatePct = clamp(Math.ceil(salStart / 10000) - 1, 0, 10);
-    const rapMonthly = principal > 0 ? Math.max(RAP_MIN_MONTHLY, (salStart * rapRatePct / 100) / 12) : 0;
+  // RAP monthly payment for a nominal AGI: a flat % of the whole AGI by bracket —
+  // $10,001–$20,000 → 1%, $20,001–$30,000 → 2%, …, $90,001–$100,000 → 9%, over $100,000 → 10% —
+  // with a $10/month minimum (CRS IF13075). Brackets are fixed nominal dollars.
+  // NOTE: RAP also cuts the payment by $50/month per dependent, omitted here because household
+  // size is unknown, so payments are overstated for borrowers with dependents.
+  function rapRatePct(agi) { return clamp(Math.ceil(agi / 10000) - 1, 0, 10); }
+  function rapMonthly(agi) { return Math.max(RAP_MIN_MONTHLY, agi * rapRatePct(agi) / 100 / 12); }
+
+  // Month-by-month RAP repayment in nominal dollars. Each month: interest accrues; the payment
+  // covers interest first; interest the payment doesn't cover is waived (not added to the
+  // balance); and the principal falls by at least min($50, payment) (the RAP principal match).
+  // Returns the amount paid in each year and the balance left after `years`.
+  function simulateRap(balance, loanRate, agiNominalAt, years) {
+    let b = balance;
+    const paid = [];
+    for (let k = 0; k < years; k++) {
+      const due = rapMonthly(agiNominalAt(k));
+      let yr = 0;
+      for (let m = 0; m < 12 && b > 0.005; m++) {
+        const interest = b * loanRate / 12;
+        const p = Math.min(due, b + interest);
+        const principalPaid = Math.max(0, p - interest);
+        b = Math.max(0, b - Math.max(principalPaid, Math.min(RAP_PRINCIPAL_MATCH, p)));
+        yr += p;
+      }
+      paid.push(yr);
+    }
+    return { paid, remaining: b };
+  }
+
+  // Loan repayment for the balance entering repayment (today's dollars), `toRepay` years from now
+  // (school years + grace). The Tiered Standard plan, or PSLF on RAP (PSLF_TERM years of
+  // payments, then tax-free forgiveness), plus an informational RAP projection.
+  // agiAt(k): real AGI in repayment year k (salary path; the student's own income).
+  //
+  // Real vs nominal: the balance is in today's dollars; the loan itself, the Tiered Standard
+  // thresholds and RAP's brackets are nominal, so they're compared at (1 + INFLATION)^toRepay —
+  // and RAP's brackets creep as nominal pay rises. realPayments[k] = what is paid in repayment
+  // year k, in today's dollars.
+  function loanPlan(balance, loanRate, loanTerm, agiAt, pslf, toRepay) {
+    const infl = (t) => Math.pow(1 + D.INFLATION, t);
+    const nominal = balance * infl(toRepay);
+    const agiNominalAt = (k) => agiAt(k) * infl(toRepay + k + 0.5);
+
+    // Tiered Standard: fixed nominal payment, so it shrinks in real terms over the loan.
+    const term = standardTerm(loanTerm, nominal);
+    const stdMonthlyPay    = monthlyPayment(balance, loanRate, term);
+    const stdTotalInterest = totalLoanInterest(balance, loanRate, term);
+    const stdReal = Array.from({ length: balance > 0 ? term : 0 }, (_, k) => stdMonthlyPay * 12 / infl(k + 0.5));
+
+    // RAP (informational unless PSLF): first-year payment in today's dollars.
+    const agi0 = agiNominalAt(0);
     const repayment = {
-      standard: { monthly: stdMonthlyPay, termYears: loanTerm, forgives: false },
-      ibr:      { monthly: ibrNewMonthly, termYears: ibrCapped ? 10 : 20, forgives: !ibrCapped, capped: ibrCapped },
-      rap:      { monthly: rapMonthly,    termYears: 30,       forgives: true, ratePct: rapRatePct },
+      standard: { monthly: stdMonthlyPay, termYears: term, tiered: term === tieredStandardTerm(nominal), forgives: false },
+      rap: { monthly: balance > 0 ? rapMonthly(agi0) / infl(toRepay + 0.5) : 0, termYears: RAP_TERM, forgives: true,
+             ratePct: rapRatePct(agi0), agiNominal: agi0 },
     };
 
-    // fixedNominal: the standard plan's payment is fixed in nominal dollars, so it shrinks in real
-    // terms over the loan; IBR/PSLF payments are a share of income, which grows with inflation,
-    // so they stay roughly constant in real terms.
     if (!pslf) {
       return {
-        monthlyPay: stdMonthlyPay, termYears: loanTerm, fixedNominal: true,
-        totalInterest: stdTotalInterest, totalAllIn: principal + stdTotalInterest,
+        monthlyPay: stdMonthlyPay, termYears: term, realPayments: stdReal,
+        totalInterest: stdTotalInterest, totalAllIn: balance + stdTotalInterest,
         pslfForgiven: 0, repayment,
       };
     }
 
-    // PSLF: IBR (new) payments, capped at the 10-year standard payment (see above); 0 when
-    // nothing is borrowed. At the cap the loan is fully repaid in PSLF_TERM years, so
-    // pslfForgiven comes out 0 and total paid equals principal + standard 10-yr interest.
-    const pslfMonthlyPay = ibrNewMonthly;
-    // Remaining balance after PSLF_TERM years of IBR payments (standard amortization formula).
-    let pslfForgiven = 0;
-    if (principal > 0) {
-      const r = loanRate / 12;
-      const n = PSLF_TERM * 12;
-      const grown = principal * Math.pow(1 + r, n);
-      const paid  = r > 0
-        ? pslfMonthlyPay * ((Math.pow(1 + r, n) - 1) / r)
-        : pslfMonthlyPay * n;
-      pslfForgiven = Math.max(0, grown - paid);
-    }
-    const pslfTotalPaid = pslfMonthlyPay * 12 * PSLF_TERM;
+    // PSLF: RAP payments (Tiered Standard payments don't qualify) for PSLF_TERM years, rising
+    // with income, then the remaining balance is forgiven tax-free. A high earner may pay the
+    // loan off first; then payments stop and nothing is forgiven.
+    const sim = balance > 0 ? simulateRap(nominal, loanRate, agiNominalAt, PSLF_TERM) : { paid: [], remaining: 0 };
+    const realPayments = sim.paid.map((p, k) => p / infl(toRepay + k + 0.5)).filter(p => p > 0);
+    const totalPaid = realPayments.reduce((a, p) => a + p, 0);
     return {
-      monthlyPay: pslfMonthlyPay, termYears: PSLF_TERM, fixedNominal: false,
-      totalInterest: Math.max(0, pslfTotalPaid - principal), totalAllIn: pslfTotalPaid,
-      pslfForgiven, repayment,
+      monthlyPay: realPayments.length ? realPayments[0] / 12 : 0, termYears: realPayments.length,
+      realPayments, totalInterest: Math.max(0, totalPaid - balance), totalAllIn: totalPaid,
+      pslfForgiven: sim.remaining / infl(toRepay + PSLF_TERM), repayment,
     };
   }
 
@@ -260,9 +299,9 @@
   // subsidized loans defer interest while in school.)
   //
   // Everything is in constant (real) dollars:
-  //   • Fixed nominal loan payments (standard plan) are deflated by INFLATION, measured from
-  //     leaving school to the middle of each payment year. Income-based (PSLF/IBR) payments track
-  //     income and are left as-is.
+  //   • Loan payments come from loanPlan as real amounts per repayment year (realPayments):
+  //     fixed nominal standard payments deflated by INFLATION; PSLF/RAP payments from the
+  //     month-by-month simulation, deflated the same way.
   //   • Living costs: during the school years the HS-only worker pays the same room and board /
   //     living costs as the student (hsLivingCost(y)), out of wages — the student's are financed
   //     by the loan. After school, neither path deducts living costs (both are gross income), so
@@ -271,11 +310,8 @@
   //     part of the degree's full cost for the verdict.
   // incomeAt(y, workYear): earnings in calendar year y (age 18 + y); workYear = years since leaving.
   function pathFlows({ schoolYears, incomeAt, loan, hsLivingCost, earnMult = 1 }) {
-    const realPayment = (workYear) => loan.fixedNominal
-      ? (loan.monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
-      : loan.monthlyPay * 12;
-    let totalRepaidReal = 0;
-    for (let k = 0; k < loan.termYears; k++) totalRepaidReal += realPayment(k);
+    const realPayment = (workYear) => loan.realPayments[workYear] || 0;
+    const totalRepaidReal = loan.realPayments.reduce((a, p) => a + p, 0);
 
     const flows = [];
     for (let y = 0; y < HORIZON_YEARS; y++) {
@@ -286,7 +322,7 @@
       if (!inSchool) {
         const workYear = y - schoolYears;
         degreeIncome = incomeAt(y, workYear);
-        if (workYear < loan.termYears) degreeExpense = realPayment(workYear);
+        degreeExpense = realPayment(workYear);
       }
       flows.push({ degreeIncome, degreeExpense, hsIncome, hsExpense, forgone: inSchool ? hsIncome - hsExpense : 0 });
     }
@@ -398,6 +434,11 @@
     return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y)
       * D.SOME_COLLEGE_EARNINGS_RATIO * D.EMPLOY_RATE.someCollege * mult;
   }
+  // AGI proxy for a student who left after `years` of school, by repayment year k: their pay
+  // while working (no employment discount — the same basis as the degree path's AGI).
+  function someCollegeAgi(years, mult) {
+    return (k) => someCollegeIncome(years + k, mult) / D.EMPLOY_RATE.someCollege;
+  }
 
   // Default chance of finishing at one school: its College Scorecard completion rate (within
   // 150% of normal time — 6 years for a bachelor's).
@@ -475,19 +516,20 @@
     const totalAotc = aotcAnnual * Math.min(yearsCount, AOTC_MAX_YEARS);
     const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
 
-    const loanRate = Number(opts.loanRate) || D.FED_LOAN_RATE;
-    const loanTerm = Number(opts.loanTerm) || 10;
+    const loanRate = resolveLoanRate(opts.loanRate);
+    const loanTerm = opts.loanTerm ?? "auto";
     const principal = netCost;
 
     const { salStart, salMid, mult } = salaryProfile(school, program, scenarioMult);
     const empRate = employmentRate(program);
-    const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
+    const degreeAgi = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr);
+    const expectedAnnual = (yr) => degreeAgi(yr) * empRate;
 
     const pslf = !!opts.pslf;
     // Year-by-year borrowing (net of AOTC in the first AOTC_MAX_YEARS years), accruing interest.
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearly.net - (y < AOTC_MAX_YEARS ? aotcAnnual : 0));
     const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
-    const loan = loanPlan(balance, loanRate, loanTerm, salStart, pslf);
+    const loan = loanPlan(balance, loanRate, loanTerm, degreeAgi, pslf, yearsCount + D.LOAN_GRACE_YEARS);
     const discount = opts.discountRate ?? 0.03;
     const hsLivingCost = () => yearly.roomBoard;
 
@@ -500,7 +542,8 @@
     const earlyShare = finishChanceDefault < 1 && Number.isFinite(retention)
       ? clamp((1 - retention) / (1 - finishChanceDefault), 0, 1) : 1;
     const leaver = (years) => {
-      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm, someCollegeIncome(years, scenarioMult), pslf);
+      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm,
+        someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
     const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
@@ -560,8 +603,8 @@
     const totalAotc  = ccAotc + univAotc;
     const aotcAnnual = totalAotc / 4; // average per year, for display
 
-    const loanRate = Number(opts.loanRate) || D.FED_LOAN_RATE;
-    const loanTerm = Number(opts.loanTerm) || 10;
+    const loanRate = resolveLoanRate(opts.loanRate);
+    const loanTerm = opts.loanTerm ?? "auto";
     const ccNetCost   = ccYearly.net   * 2 - ccAotc;
     const univNetCost = univYearly.net * 2 - univAotc;
     const principal   = ccNetCost + univNetCost;
@@ -571,18 +614,20 @@
     // Earnings are attributed to the degree-granting university.
     const { salStart, salMid, mult } = salaryProfile(univ, program, scenarioMult);
     const empRate = employmentRate(program);
-    const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
+    const degreeAgi = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr);
+    const expectedAnnual = (yr) => degreeAgi(yr) * empRate;
 
     const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearNet(y));
     const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
-    const loan = loanPlan(balance, loanRate, loanTerm, salStart, pslf);
+    const toRepay = yearsCount + D.LOAN_GRACE_YEARS;
+    const loan = loanPlan(balance, loanRate, loanTerm, degreeAgi, pslf, toRepay);
 
     // Direct 4-year at transfer school for comparison (same residency/living/aid/AOTC/PSLF as univ phase)
     const directAotc          = Math.min(univYearly.net, aotcForYear(opts.incomeBracket, univYearly)) * 4;
     const directNetCost       = univYearly.net * 4 - directAotc;
     const directPrincipal     = directNetCost;
-    const directLoan          = loanPlan(balanceAtRepayment(Array(4).fill(univYearly.net - directAotc / 4), loanRate), loanRate, loanTerm, salStart, pslf);
+    const directLoan          = loanPlan(balanceAtRepayment(Array(4).fill(univYearly.net - directAotc / 4), loanRate), loanRate, loanTerm, degreeAgi, pslf, toRepay);
     const directMonthlyPay    = directLoan.monthlyPay;
     const directTotalInterest = Math.max(0, directLoan.totalAllIn - directPrincipal);
     const directTotalAllIn    = directLoan.totalAllIn;
@@ -605,7 +650,8 @@
     const earlyShare = Number.isFinite(ccRetention) ? clamp((1 - ccRetention) / (1 - pT), 0, 1) : 1;
     const scale = finishChanceDefault < 1 ? (1 - finishChance) / (1 - finishChanceDefault) : 0;
     const leaver = (years) => {
-      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm, someCollegeIncome(years, scenarioMult), pslf);
+      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm,
+        someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
     const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
@@ -699,7 +745,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
   const fmtPct = (n, digits = 0) => Number.isFinite(Number(n)) ? (Number(n) * 100).toFixed(digits) + "%" : "—";
 
   window.ROI_CALC = {
-    monthlyPayment, totalLoanInterest,
+    monthlyPayment, totalLoanInterest, tieredStandardTerm, rapMonthly, simulateRap,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
     defaultFinishChance, default2plus2FinishChance, someCollegeIncome, hsAnnual, hsCurve, balanceAtRepayment, fundingPlan,

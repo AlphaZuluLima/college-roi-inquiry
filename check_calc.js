@@ -91,27 +91,60 @@ function withSalary(salary, extra = {}) {
   });
 }
 for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001, 2], [45000, 4], [100000, 9], [100001, 10], [250000, 10]]) {
-  const rap = withSalary(agi).repayment.rap;
   const expected = Math.max(10, agi * pct / 100 / 12);
-  check(`RAP at AGI $${agi} → ${pct}%`, rap.ratePct === pct && close(rap.monthly, expected),
-    `got ${rap.ratePct}% · $${rap.monthly.toFixed(2)}/mo`);
+  check(`RAP at AGI $${agi} → ${pct}%`, close(C.rapMonthly(agi), expected), `got $${C.rapMonthly(agi).toFixed(2)}/mo`);
+}
+{
+  // RAP brackets are nominal: the AGI tested is first-year pay inflated to the repayment year.
+  const infl = W.ROI_DATA.INFLATION, toRepay = 4 + W.ROI_DATA.LOAN_GRACE_YEARS;
+  const rap = withSalary(45000).repayment.rap;
+  check("RAP display uses nominal AGI at repayment (brackets aren't indexed)",
+    close(rap.agiNominal, 45000 * Math.pow(1 + infl, toRepay + 0.5)) &&
+    close(rap.monthly, C.rapMonthly(rap.agiNominal) / Math.pow(1 + infl, toRepay + 0.5)),
+    `AGI $${Math.round(rap.agiNominal)} → ${rap.ratePct}% · $${rap.monthly.toFixed(0)}/mo today's $`);
 }
 
-// #5: IBR / PSLF payment never exceeds the 10-year standard payment.
+// #5: Tiered Standard plan (loans from July 2026): term set by the balance entering repayment.
 {
-  // The cap applies to the balance when repayment starts (borrowed + interest accrued in school).
+  const T = C.tieredStandardTerm;
+  check("Tiered Standard tiers: <$25k 10y · <$50k 15y · <$100k 20y · else 25y",
+    [T(24999), T(25000), T(49999), T(50000), T(99999), T(100000)].join() === "10,15,15,20,20,25",
+    [T(24999), T(25000), T(49999), T(50000), T(99999), T(100000)].join(" / "));
+  const auto = withSalary(60000, { loanTerm: "auto" });
+  const nominal = auto.balanceAtRepayment * Math.pow(1 + W.ROI_DATA.INFLATION, 4 + W.ROI_DATA.LOAN_GRACE_YEARS);
+  check("Default term follows the tier for the (nominal) balance",
+    auto.loanTerm === T(nominal), `UVA no aid: $${Math.round(nominal)} nominal → ${auto.loanTerm} yrs`);
+  check("A shorter chosen term is kept; a longer one is capped at the tier",
+    withSalary(60000, { loanTerm: 10 }).loanTerm === 10 && withSalary(60000, { loanTerm: 25 }).loanTerm === T(nominal));
+  const zero = withSalary(60000, { loanRate: 0 });
+  check("0% loan rate is honoured (not replaced by the default)",
+    close(zero.monthlyPay, zero.balanceAtRepayment / (zero.loanTerm * 12)) && zero.balanceAtRepayment < zero.principal,
+    `$${zero.monthlyPay.toFixed(0)}/mo on $${Math.round(zero.balanceAtRepayment)}`);
+}
+
+// RAP month-by-month rules: unpaid interest is waived; principal falls by at least min($50, payment).
+{
+  // $30k at 6.52%, AGI $25k → 2% = $41.67/mo, below the ~$163/mo interest: all interest beyond the
+  // payment is waived and the $41.67 counts as principal (the match tops it up to the payment).
+  const low = C.simulateRap(30000, 0.0652, () => 25000, 1);
+  check("RAP: payment below interest → interest waived, principal falls by the payment",
+    close(low.paid[0], 500) && close(low.remaining, 29500), `paid $${low.paid[0].toFixed(2)} · balance $${low.remaining.toFixed(2)}`);
+  const hi = C.simulateRap(30000, 0.0652, () => 400000, 10);
+  check("RAP: high earner pays the loan off early; nothing left to forgive",
+    hi.remaining === 0 && hi.paid.filter(p => p > 0).length === 1, `paid $${Math.round(hi.paid[0])} in year 1`);
+}
+
+// PSLF runs on RAP: payments rise with income; the rest is forgiven after 10 years.
+{
   const hi = withSalary(400000, { pslf: true });
-  const std10 = C.monthlyPayment(hi.balanceAtRepayment, 0.0639, 10);
-  check("PSLF payment capped at 10-yr standard (high earner)",
-    close(hi.monthlyPay, std10) && close(hi.pslfForgiven, 0) && hi.totalAllIn <= hi.balanceAtRepayment + C.totalLoanInterest(hi.balanceAtRepayment, 0.0639, 10) + 0.01,
-    `pays $${hi.monthlyPay.toFixed(0)}/mo (std10 $${std10.toFixed(0)}) · forgiven ${hi.pslfForgiven.toFixed(0)}`);
-  const ibr = withSalary(400000, { loanTerm: 20 }).repayment.ibr;
-  check("IBR capped at 10-yr standard, even on a 20-yr loan term",
-    ibr.capped && close(ibr.monthly, std10) && !ibr.forgives, `IBR $${ibr.monthly.toFixed(0)}/mo`);
+  check("PSLF high earner: loan repaid before 10 years, nothing forgiven",
+    hi.loanTerm < 10 && close(hi.pslfForgiven, 0), `${hi.loanTerm} yrs · forgiven $${Math.round(hi.pslfForgiven)}`);
   const lo = withSalary(45000, { pslf: true });
-  check("PSLF below the cap is unchanged (pays IBR, rest forgiven)",
-    close(lo.monthlyPay, (45000 - 23475) * 0.10 / 12) && lo.pslfForgiven > 0,
-    `pays $${lo.monthlyPay.toFixed(0)}/mo · forgiven $${lo.pslfForgiven.toFixed(0)}`);
+  const infl = W.ROI_DATA.INFLATION, toRepay = 4 + W.ROI_DATA.LOAN_GRACE_YEARS;
+  check("PSLF low earner: first-year RAP payment, rest forgiven",
+    close(lo.monthlyPay, C.rapMonthly(45000 * Math.pow(1 + infl, toRepay + 0.5)) / Math.pow(1 + infl, toRepay + 0.5)) &&
+    lo.loanTerm === 10 && lo.pslfForgiven > 0,
+    `pays $${lo.monthlyPay.toFixed(0)}/mo · forgiven $${Math.round(lo.pslfForgiven)} (today's $)`);
 }
 
 // #6: AOTC per IRS Pub 970 — 100% of first $2,000 + 25% of next $2,000 of qualified expenses,
@@ -318,13 +351,13 @@ for (const [label, args, perYear, total] of [
   check("2+2 override 100% = finish-only result", close(p22sure.netRoi, p22.ifFinish.netRoi));
 }
 
-// #8: PSLF (income-based) payments are not deflated.
+// #8: PSLF (RAP) payments follow income: they rise as the salary climbs.
 {
   const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
-    residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanTerm: 10, loanRate: 0.0639, finishChance: 1 });
-  const pay = p.series.slice(4, 14).map(s => s.degreeExpense);
-  check("PSLF payments stay flat in real terms", pay.every(v => close(v, p.monthlyPay * 12)),
-    `$${Math.round(pay[0])}/yr in year 1 and year 10`);
+    residency: "in", years: 4, living: "on-campus", aid: 0, pslf: true, loanRate: 0.0639, finishChance: 1 });
+  const pay = p.series.slice(4, 4 + p.loanTerm).map(s => s.degreeExpense);
+  check("PSLF payments rise with income (real terms)", pay.every((v, i) => i === 0 || v >= pay[i - 1] - 0.01) && pay[pay.length - 1] > pay[0] * 1.2,
+    `$${Math.round(pay[0])}/yr in year 1 → $${Math.round(pay[pay.length - 1])}/yr in year ${pay.length}`);
 }
 
 // #9: the HS-only worker pays the same living costs as the student during the school years.

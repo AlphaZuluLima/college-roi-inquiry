@@ -314,9 +314,9 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
         <Field label="Annual aid / scholarships">
           <NumInput value={inputs.aid} onChange={(v) => setInput("aid", v)} prefix="$" step={500} />
         </Field>
-        <Field label="Loan term">
+        <Field label={<span>Loan term <Info source={D.SOURCES.loanRate} detail="Federal loans made from July 2026 are repaid on the Tiered Standard plan: the term is set by the balance entering repayment (under $25k: 10 yrs; $25–50k: 15; $50–100k: 20; $100k+: 25). Auto uses that term. A shorter term means paying faster; a longer one than your tier isn't offered, so it's capped." /></span>}>
           <Segment value={inputs.loanTerm} onChange={(v) => setInput("loanTerm", v)}
-                   options={[[10, "10y"], [15, "15y"], [20, "20y"], [25, "25y"]]} />
+                   options={[["auto", "Auto"], [10, "10y"], [15, "15y"], [20, "20y"], [25, "25y"]]} />
         </Field>
         <Field label={<span>Loan rate <Info source={D.SOURCES.loanRate} detail="2026–27 federal Direct Loan rate for undergraduates is 6.52% (Parent PLUS: 9.07% + 4.228% fee). Override below." /></span>}>
           <NumInput
@@ -356,7 +356,7 @@ function PslfToggle({ pslf, onPslfChange }) {
       <span className="pslf-toggle-check" aria-hidden="true">{pslf ? "✓" : ""}</span>
       <span className="pslf-toggle-text">
         PSLF pathway
-        <span className="pslf-toggle-sub">Government or 501(c)(3) employer — models 10 yrs of IBR payments then tax-free forgiveness</span>
+        <span className="pslf-toggle-sub">Government or 501(c)(3) employer — models 10 yrs of RAP payments (they rise with income) then tax-free forgiveness</span>
       </span>
     </label>
   );

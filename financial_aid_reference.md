@@ -71,30 +71,34 @@
 | Plan | Status | Payment | Forgiveness |
 |---|---|---|---|
 | Standard (10-yr) | Available for existing borrowers; eliminated for new loans after 7/1/26 | Fixed | None |
-| IBR (old, pre-7/1/14) | **Permanent** | 15% discretionary | 25 years |
-| IBR (new, post-7/1/14) | **Permanent** | 10% discretionary | 20 years |
+| **Tiered Standard** (new) | The only fixed plan for loans made on/after **7/1/2026**; not PSLF-qualifying | Fixed; term by balance: <$25k 10 yrs · $25–50k 15 · $50–100k 20 · $100k+ 25 | None |
+| IBR (old, pre-7/1/14) | **Permanent** for loans made before 7/1/2026; **closed** to loans made on/after | 15% discretionary | 25 years |
+| IBR (new, post-7/1/14) | **Permanent** for loans made before 7/1/2026; **closed** to loans made on/after | 10% discretionary | 20 years |
 | PAYE | Sunsets **7/1/2028** | 10% discretionary | 20 years |
 | SAVE | **VACATED** Dec 2025 | — | — |
 | **RAP** (new) | Launches **7/1/2026** | 1–10% AGI (see formula) | **30 years** |
 
 ### RAP Formula (Exact)
 ```
-Monthly payment = [(AGI × Rate) ÷ 12] − ($50 × number of dependents)
-Rate = min(10%, floor(AGI / $10,000) + 1%)
+Monthly payment = max($10, [(AGI × Rate) ÷ 12] − ($50 × number of dependents))
+Rate = 0% for AGI ≤ $10,000; then 1% for $10,001–$20,000, +1 point per $10,000, capped at 10% above $100,000
+     = min(10%, ceil(AGI / $10,000) − 1)   (flat rate on the whole AGI; brackets not inflation-indexed)
 ```
+Source: CRS IF13075 (July 2025). Corrected Nov 2026 — the earlier `floor(AGI/$10k) + 1` version was one point too high.
 | AGI | Rate | Monthly (no dependents) |
 |---|---|---|
-| $20k–$29,999 | 3% | $50–$75 |
-| $40k–$49,999 | 5% | $167–$208 |
-| $60k–$69,999 | 7% | $350–$408 |
-| $80k–$89,999 | 9% | $600–$675 |
-| $90k+ | 10% | $750+ |
+| $20,001–$30,000 | 2% | $33–$50 |
+| $40,001–$50,000 | 4% | $133–$167 |
+| $60,001–$70,000 | 6% | $300–$350 |
+| $80,001–$90,000 | 8% | $533–$600 |
+| $90,001–$100,000 | 9% | $675–$750 |
+| over $100,000 | 10% | $833+ |
 
 - Government subsidizes any shortfall below $50 principal reduction per payment
 - Unpaid interest does NOT capitalize
 - Minimum payment: $10/month
 
-**RAP vs. IBR**: For most borrowers above $40k AGI, IBR is superior (shorter forgiveness, lower payments if discretionary income < AGI). RAP is primarily better at very low incomes needing the $10 minimum floor.
+**RAP vs. IBR**: For most borrowers above $40k AGI, IBR is superior (shorter forgiveness, lower payments if discretionary income < AGI) — but only borrowers whose loans were all made before 7/1/2026 can choose it. New students borrowing from 2026–27 on have Tiered Standard or RAP, and only RAP counts for PSLF (NCLC, July 2026; Federal Register, May 1, 2026).
 
 ### PSLF
 - 120 qualifying payments at qualifying employer → full forgiveness, permanently tax-free
@@ -399,7 +403,7 @@ OSLA exited market; transferred to Aidvantage. Historical data transfer can take
 
 ## PART 8 — THE 20 THINGS THAT SEPARATE EXPERTS FROM EXPERTS AMONG EXPERTS
 
-1. **RAP formula** — `min(10%, floor(AGI/$10,000)+1%)` makes it worse than IBR for nearly every borrower above $40k income
+1. **RAP formula** — `min(10%, ceil(AGI/$10,000)−1)` on the whole AGI makes it worse than IBR for nearly every borrower above $40k income (IBR is closed to loans made from 7/1/2026)
 2. **June 30, 2026** — Parent PLUS consolidation deadline; miss it and permanently lose IDR access forever
 3. **568 Group disbanded 2019** but former members continue Consensus Methodology informally; more documentation required than CSS alone
 4. **Real-time fraud detection** launched April 26, 2026 — every FAFSA screened; $1B+ fraud caught already

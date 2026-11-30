@@ -158,9 +158,9 @@ function PathwayPanel({
         <Field label="Family income">
           <IncomeSel value={incomeBracket} onChange={onIncomeBracketChange} />
         </Field>
-        <Field label="Loan term">
+        <Field label={<span>Loan term <Info source={D.SOURCES.loanRate} detail="Federal loans made from July 2026 are repaid on the Tiered Standard plan: the term is set by the balance entering repayment (under $25k: 10 yrs; $25–50k: 15; $50–100k: 20; $100k+: 25). Auto uses that term. A shorter term means paying faster; a longer one than your tier isn't offered, so it's capped." /></span>}>
           <Segment value={inputs.loanTerm} onChange={v => setInput("loanTerm", v)}
-                   options={[[10,"10y"],[15,"15y"],[20,"20y"],[25,"25y"]]} />
+                   options={[["auto","Auto"],[10,"10y"],[15,"15y"],[20,"20y"],[25,"25y"]]} />
         </Field>
         <Field label="Loan rate">
           <NumInput
@@ -203,7 +203,7 @@ function PathwaySummary({ result }) {
     { lbl: "Net cost",      cc: ccNetCost,                   univ: univNetCost,                   direct: directNetCost, bold: true },
     { lbl: pslf ? "Paid beyond principal" : "Loan interest", cc: null, univ: null, direct: null,
       total: totalInterest, directTotal: directTotalInterest },
-    { lbl: pslf ? "Total IBR payments" : "Total all-in", cc: null, univ: null, direct: null,
+    { lbl: pslf ? "Total RAP payments" : "Total all-in", cc: null, univ: null, direct: null,
       total: totalAllIn, directTotal: directTotalAllIn, bold: true },
   ];
 

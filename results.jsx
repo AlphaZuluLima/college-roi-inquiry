@@ -73,7 +73,7 @@ function VerdictCard({ result }) {
           </div>
         </div>
         <div>
-          <div className="vg-lbl">{r.pslf ? "Forgiveness age" : "Est. loan payoff age"}</div>
+          <div className="vg-lbl">{r.pslf && r.pslfForgiven > 0 ? "Forgiveness age" : "Est. loan payoff age"}</div>
           <div className="vg-num mono">
             {r.loanPaidOffAge != null ? `Age ${r.loanPaidOffAge}` : "No loan"}
           </div>
@@ -105,7 +105,7 @@ function HeroRow({ result }) {
         big
       />
       <HeroStat
-        label={r.pslf ? "Total IBR payments (10 yr)" : "Net cost incl. interest"}
+        label={r.pslf ? `Total RAP payments (${r.loanTerm} yr)` : "Net cost incl. interest"}
         value={fmt$(r.totalAllIn)}
         sublabel={r.pslf
           ? `Principal borrowed: ${fmt$(r.principal)} · Est. forgiven: ${fmt$(r.pslfForgiven)}`
@@ -114,10 +114,10 @@ function HeroRow({ result }) {
         big
       />
       <HeroStat
-        label={r.pslf ? "Monthly IBR payment" : "Monthly loan payment"}
+        label={r.pslf ? "Monthly RAP payment (yr 1)" : "Monthly loan payment"}
         value={fmt$Full(r.monthlyPay)}
         sublabel={r.pslf
-          ? `${(r.debtBurden * 100).toFixed(0)}% of yr-1 income · forgiven after 10 yrs`
+          ? `${(r.debtBurden * 100).toFixed(0)}% of yr-1 income · rises with income · ${r.pslfForgiven > 0 ? "rest forgiven after 10 yrs" : `paid off in ${r.loanTerm} yrs`}`
           : `${(r.debtBurden * 100).toFixed(0)}% of expected yr-1 income (emp.-adj.)`}
         big mono
       />
@@ -217,9 +217,9 @@ function SchoolProgramMismatchFlag({ result }) {
 // tier:'grad' = master's/PhD ($20.5k/yr, $100k lifetime cap under OBBBA)
 // funded:true = PhD programs in this field are typically stipend-funded (waiver + $25-37k/yr)
 const GRAD_PATHS = {
-  'pre-med':         { tier:'pro',  label:'medical school (MD/DO)',          typical:'$60–80k/yr tuition', alt:'NHSC scholarship · Military HPSP · PSLF on IBR payments' },
-  'biology':         { tier:'pro',  label:'medical school or a funded PhD',   typical:'$60–80k/yr (MD)',    alt:'NHSC scholarship · Military HPSP · PSLF on IBR payments' },
-  'chemistry':       { tier:'pro',  label:'medical school or a funded PhD',   typical:'$60–80k/yr (MD)',    alt:'NHSC scholarship · Military HPSP · PSLF on IBR payments' },
+  'pre-med':         { tier:'pro',  label:'medical school (MD/DO)',          typical:'$60–80k/yr tuition', alt:'NHSC scholarship · Military HPSP · PSLF on RAP payments' },
+  'biology':         { tier:'pro',  label:'medical school or a funded PhD',   typical:'$60–80k/yr (MD)',    alt:'NHSC scholarship · Military HPSP · PSLF on RAP payments' },
+  'chemistry':       { tier:'pro',  label:'medical school or a funded PhD',   typical:'$60–80k/yr (MD)',    alt:'NHSC scholarship · Military HPSP · PSLF on RAP payments' },
   'poli-sci':        { tier:'pro',  label:'law school (JD)',                  typical:'$55–75k/yr tuition', alt:'Law school LRAPs (Harvard/Yale/NYU) · PSLF for public interest law' },
   'psychology':      { tier:'grad', label:'clinical/research PhD or PsyD',   typical:'$25–50k/yr',  funded:false },
   'mathematics':     { tier:'grad', label:'PhD or MS programs',               typical:'often funded', funded:true  },
@@ -266,16 +266,15 @@ function RepaymentPanel({ result }) {
   if (!r || r.pslf || r.principal <= 0) return null;
   const { repayment: rp, salStart } = r;
   const plans = [
-    { label: "Standard",   sub: `${rp.standard.termYears}-yr payoff`, monthly: rp.standard.monthly, active: true  },
-    { label: "IBR (new)",  sub: rp.ibr.capped ? `capped at 10-yr std · no forgiveness` : `20-yr → forgiven†`,
-                                                                   monthly: rp.ibr.monthly,      active: false },
-    { label: "RAP",        sub: `30-yr → forgiven†`,              monthly: rp.rap.monthly,      active: false },
+    { label: rp.standard.tiered ? "Tiered Standard" : "Standard",
+      sub: `${rp.standard.termYears}-yr payoff${rp.standard.tiered ? " (set by balance)" : ""}`, monthly: rp.standard.monthly, active: true },
+    { label: "RAP", sub: `${rp.rap.ratePct}% of income · rises with pay · 30-yr → forgiven†`, monthly: rp.rap.monthly, active: false },
   ];
   return (
     <div className="rp-panel">
       <div className="rp-head">
         <span className="rp-title">Monthly payment at {fmt$(salStart)} starting salary</span>
-        <span className="rp-note">Qualifying for IBR or RAP requires enrolling with your servicer after graduation</span>
+        <span className="rp-note">Loans made from July 2026 can use only these two plans (IBR is closed to them). RAP requires enrolling with your servicer</span>
       </div>
       <div className="rp-rows">
         {plans.map(p => (
@@ -286,7 +285,7 @@ function RepaymentPanel({ result }) {
           </div>
         ))}
       </div>
-      <div className="rp-foot">† IDR forgiveness is taxable income (ARPA exemption expired Jan 2026). Enable PSLF toggle for tax-free forgiveness.</div>
+      <div className="rp-foot">RAP shown at year-1 pay, in today's dollars; it waives interest the payment doesn't cover. † IDR forgiveness is taxable income (ARPA exemption expired Jan 2026). Enable PSLF toggle for tax-free forgiveness (PSLF counts RAP payments, not Tiered Standard).</div>
     </div>
   );
 }
