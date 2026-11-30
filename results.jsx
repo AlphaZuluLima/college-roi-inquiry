@@ -124,9 +124,9 @@ function HeroRow({ result }) {
         big
       />
       <HeroStat
-        label="Employment in field"
-        value={fmtPct(r.empRate, 0)}
-        sublabel="6 mo. post-grad, school × program"
+        label="Expected employment"
+        value={fmtPct(r.empRate, 1)}
+        sublabel={`${r.program?.typical_years === 2 ? "Associate's" : "Bachelor's"} holders · HS only: ${fmtPct(D.EMPLOY_RATE.hs, 1)} · BLS 2024`}
         source={D.SOURCES.employment}
         big
       />

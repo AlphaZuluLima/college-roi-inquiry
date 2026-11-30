@@ -341,7 +341,6 @@ function CompareTable({ a, b }) {
     { lbl: "Monthly loan payment", val: r => fmt$Full(r.monthlyPay), better: "lower" },
     { lbl: "Starting salary", val: r => fmt$(r.salStart), better: "higher" },
     { lbl: "Mid-career salary", val: r => fmt$(r.salMid), better: "higher" },
-    { lbl: "Employment in field", val: r => fmtPct(r.empRate), better: "higher" },
     { lbl: "Loan paid off", val: r => r.loanPaidOffAge != null ? `Age ${r.loanPaidOffAge}` : "No loan", better: "lower" },
     { lbl: "Net lifetime gain (vs HS)", val: r => fmt$(r.netRoi), better: "higher" },
   ];
@@ -351,7 +350,6 @@ function CompareTable({ a, b }) {
       row.lbl.includes("Monthly")    ? r.monthlyPay :
       row.lbl.includes("Starting")   ? r.salStart :
       row.lbl.includes("Mid")        ? r.salMid :
-      row.lbl.includes("Employment") ? r.empRate :
       row.lbl.includes("Loan paid")   ? (r.loanPaidOffAge ?? 999) :
       r.netRoi;
     const ra = get(a), rb = get(b);

@@ -134,12 +134,16 @@
     return { salStart, salMid: salStart * ratio, mult: sal.mult, fromScorecard: true };
   }
 
-  // 0.7 exponent compresses field-employment distribution toward 1 (calibrated to reduce
-  // over-penalizing fields with moderate placement rates). scenarioMult is NOT applied here —
-  // it affects salary level, not the structural employment probability of the field/school.
-  function employmentRate(school, program) {
-    const raw = school.employ_6mo * Math.pow(program.employ_field, 0.7);
-    return Number.isFinite(raw) ? clamp(raw, 0, 0.99) : 0;
+  // Expected share of each year employed, from BLS unemployment rates by education level — the
+  // same measure the HS path uses (D.EMPLOY_RATE.hs), so both sides are discounted alike.
+  // 2-year programs (associate's and trade/certificate programs) use the associate's rate,
+  // the closest BLS category. Not used: school.employ_6mo (derived from earnings by
+  // update_employ.py, so it would double-count the salary data) and program.employ_field
+  // (in-field share — people working outside their field still earn, and the salary medians
+  // already include them). scenarioMult is NOT applied here: it moves salary level only.
+  function employmentRate(program) {
+    const E = D.EMPLOY_RATE;
+    return program.typical_years === 2 ? E.associate : E.bachelor;
   }
 
   // Loan repayment for a lump-sum principal taken at graduation: the standard plan, or PSLF
@@ -219,7 +223,8 @@
   //     financed by the loan. After school, neither path deducts living costs (both are gross
   //     income), so living costs only count where they actually differ.
   function buildSeries({ yearsCount, expectedAnnual, monthlyPay, termYears, fixedNominal, hsLivingCost, phaseOf, discount }) {
-    const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr);
+    // HS earnings get the same kind of employment discount as the degree path (see employmentRate).
+    const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr) * D.EMPLOY_RATE.hs;
     const realPayment = (workYear) => fixedNominal
       ? (monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
       : monthlyPay * 12;
@@ -310,7 +315,7 @@
     const principal = netCost;
 
     const { salStart, salMid, mult } = salaryProfile(school, program, scenarioMult);
-    const empRate = employmentRate(school, program);
+    const empRate = employmentRate(program);
     const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
 
     const pslf = !!opts.pslf;
@@ -377,7 +382,7 @@
     const pslf = !!opts.pslf;
     // Earnings are attributed to the degree-granting university.
     const { salStart, salMid, mult } = salaryProfile(univ, program, scenarioMult);
-    const empRate = employmentRate(univ, program);
+    const empRate = employmentRate(program);
     const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
 
     const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);

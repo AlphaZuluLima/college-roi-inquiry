@@ -145,6 +145,28 @@ for (const [label, args, perYear, total] of [
     `CC $${p.ccAotc} (qualified $${ccQual}/yr) · univ $${p.univAotc} · direct $${p.directAotc}`);
 }
 
+// #7: both paths use BLS employment rates by education level (no school/field factors).
+{
+  const E = W.ROI_DATA.EMPLOY_RATE;
+  const uva = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 });
+  const other = W.ROI_DATA.SCHOOLS.find(s => s.type === "Public 4-yr" && s.id !== uva.school.id && s.employ_6mo < 0.75);
+  const oth = C.computeROI({ schoolId: other.id, programId: "computer-science",
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 });
+  check("Bachelor's employment = BLS rate, same at every school",
+    close(uva.empRate, E.bachelor) && close(oth.empRate, E.bachelor),
+    `${uva.school.short} ${uva.empRate} · ${other.short} (employ_6mo ${other.employ_6mo}) ${oth.empRate}`);
+  const twoYr = W.ROI_DATA.PROGRAMS.find(p => p.typical_years === 2);
+  const cc = W.ROI_DATA.SCHOOLS.find(s => s.type === "Public 2-yr" && (!s.offered || s.offered.includes(twoYr.id)));
+  const a = C.computeROI({ schoolId: cc.id, programId: twoYr.id, residency: "in", years: 2, living: "with-parents", aid: 0, loanTerm: 10, loanRate: 0.0639 });
+  check("2-year program uses associate's rate", close(a.empRate, E.associate), `${twoYr.id}: ${a.empRate}`);
+  const hs0 = uva.series[0].hsIncome, hs20 = uva.series[20].hsIncome;
+  check("HS path discounted by the HS employment rate",
+    close(hs0, C.salaryAtYear(W.ROI_DATA.HS_GRAD_SALARY_START, W.ROI_DATA.HS_GRAD_SALARY_MID, W.ROI_DATA.HS_GRAD_GROWTH, 0) * E.hs) &&
+    close(hs20, C.salaryAtYear(W.ROI_DATA.HS_GRAD_SALARY_START, W.ROI_DATA.HS_GRAD_SALARY_MID, W.ROI_DATA.HS_GRAD_GROWTH, 20) * E.hs),
+    `year 0 $${Math.round(hs0)} · year 20 $${Math.round(hs20)}`);
+}
+
 // #8: PSLF (income-based) payments are not deflated.
 {
   const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",

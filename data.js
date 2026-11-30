@@ -10496,7 +10496,7 @@ const SCHOOL_MULT = {
 const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
   netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"2022–23 academic year (latest.cost.net_price.*; Title IV recipients only)", released:"Fall 2024", cadence:"Annual (fall release)" },
-  employment: { src:"College Scorecard outcomes survey",              vintage:"Class of 2022, 6 mo. post-grad", released:"Spring 2024", cadence:"Annual" },
+  employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"2024", cadence:"Annual" },
   loanRate:   { src:"Federal Student Aid",                            vintage:"2025–26 award year",            released:"July 2025",   cadence:"Annual (July 1)" },
   hsBaseline: { src:"BLS CPS / NCES",                                  vintage:"2024: age 16–24 start; age 25–34 mid (NCES CPS)", released:"2024–25", cadence:"Annual" },
@@ -10515,8 +10515,14 @@ const SP500_REAL_RETURN    = 0.07;
 // constant (real) dollars the rest of the model uses. Fed targets 2% PCE inflation; CPI has
 // historically run a few tenths above PCE.
 const INFLATION            = 0.025;
+// Share of the labor force employed (1 − unemployment rate), by education, applied to every
+// year's earnings on each path. BLS CPS 2024 annual averages, age 25+ ("Education pays, 2024"):
+// HS diploma 4.2%, associate's 2.8%, bachelor's 2.5% unemployed. The same measure for every
+// path keeps the comparison apples-to-apples; the salary figures are medians for people who
+// work, so this is the only employment adjustment.
+const EMPLOY_RATE = { hs: 0.958, associate: 0.972, bachelor: 0.975 };
 
 window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
-  FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION };
+  FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE };
