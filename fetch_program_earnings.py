@@ -88,7 +88,37 @@ FIELDS = ",".join([
     "latest.programs.cip_4_digit.credential.level",
     "latest.programs.cip_4_digit.earnings.highest.2_yr.overall_median_earnings",
     "latest.programs.cip_4_digit.earnings.highest.3_yr.overall_median_earnings",
+    # Number of graduates behind each median (Scorecard data dictionary), used as weights when
+    # several CIP codes / credential levels / records feed one program.
+    "latest.programs.cip_4_digit.earnings.highest.2_yr.working_not_enrolled.overall_count",
+    "latest.programs.cip_4_digit.earnings.highest.3_yr.not_enrolled.overall_count",
 ])
+
+
+def combine(a, b):
+    """Merge two earnings entries for the same school x program.
+
+    Count-weighted average of the medians (weight 1 when Scorecard gives no count). This replaces
+    the old "keep the highest sal2yr" rule, which always picked the best-paying CIP code or
+    credential level and biased earnings upward. A weighted mean of medians is not the exact
+    median of the combined group, but it is unbiased in direction.
+    """
+    if a is None:
+        return b
+    out = {}
+    for key, n in (("sal2yr", "n2"), ("sal3yr", "n3")):
+        va, vb = a.get(key), b.get(key)
+        wa, wb = (a.get(n) or 1), (b.get(n) or 1)
+        if va is None and vb is None:
+            out[key], out[n] = None, None
+        elif va is None:
+            out[key], out[n] = vb, b.get(n)
+        elif vb is None:
+            out[key], out[n] = va, a.get(n)
+        else:
+            out[key] = (va * wa + vb * wb) / (wa + wb)
+            out[n] = wa + wb
+    return out
 
 TARGET_CIPS = {code for (code, _) in CIP4_MAP}
 
@@ -165,22 +195,20 @@ def extract_school_earnings(r):
             continue
 
         highest = (prog.get("earnings") or {}).get("highest") or {}
-        sal2yr = (highest.get("2_yr") or {}).get("overall_median_earnings")
-        sal3yr = (highest.get("3_yr") or {}).get("overall_median_earnings")
+        yr2 = highest.get("2_yr") or {}
+        yr3 = highest.get("3_yr") or {}
+        sal2yr = yr2.get("overall_median_earnings")
+        sal3yr = yr3.get("overall_median_earnings")
 
         if sal2yr is None and sal3yr is None:
             continue
 
+        entry = {
+            "sal2yr": sal2yr, "n2": (yr2.get("working_not_enrolled") or {}).get("overall_count"),
+            "sal3yr": sal3yr, "n3": (yr3.get("not_enrolled") or {}).get("overall_count"),
+        }
         for pid in prog_ids:
-            prev = best.get(pid)
-            # Keep entry with higher 2yr earnings (or 3yr if 2yr is None)
-            new_2yr = sal2yr or 0
-            prev_2yr = (prev or {}).get("sal2yr") or 0
-            if prev is None or new_2yr > prev_2yr:
-                best[pid] = {
-                    "sal2yr": int(sal2yr) if sal2yr else None,
-                    "sal3yr": int(sal3yr) if sal3yr else None,
-                }
+            best[pid] = combine(best.get(pid), entry)
 
     # Remove entries where all values are None
     return school_id, {pid: v for pid, v in best.items() if v.get("sal2yr") or v.get("sal3yr")}
@@ -200,12 +228,10 @@ def fetch_state(key, state):
         for r in rows:
             school_id, earnings = extract_school_earnings(r)
             if school_id and earnings:
-                # Merge: keep best across pages (shouldn't happen but just in case)
+                # Merge records that share a slug (e.g. campuses with the same name): weighted.
                 if school_id in results:
                     for pid, v in earnings.items():
-                        existing = results[school_id].get(pid)
-                        if not existing or (v.get("sal2yr") or 0) > (existing.get("sal2yr") or 0):
-                            results[school_id][pid] = v
+                        results[school_id][pid] = combine(results[school_id].get(pid), v)
                 else:
                     results[school_id] = earnings
         total_meta = data.get("metadata", {}).get("total", 0)
@@ -232,8 +258,8 @@ def write_earnings_js(all_earnings, out_path):
             v = progs[pid]
             s2 = v.get("sal2yr")
             s3 = v.get("sal3yr")
-            s2_js = str(s2) if s2 is not None else "null"
-            s3_js = str(s3) if s3 is not None else "null"
+            s2_js = str(round(s2)) if s2 is not None else "null"
+            s3_js = str(round(s3)) if s3 is not None else "null"
             prog_parts.append(f'    "{pid}":{{sal2yr:{s2_js},sal3yr:{s3_js}}}')
         lines.append(f'  "{school_id}":{{\n' + ",\n".join(prog_parts) + "\n  },")
 
@@ -261,9 +287,7 @@ def main():
         for school_id, progs in state_earnings.items():
             if school_id in all_earnings:
                 for pid, v in progs.items():
-                    existing = all_earnings[school_id].get(pid)
-                    if not existing or (v.get("sal2yr") or 0) > (existing.get("sal2yr") or 0):
-                        all_earnings[school_id][pid] = v
+                    all_earnings[school_id][pid] = combine(all_earnings[school_id].get(pid), v)
                 merged += 1
             else:
                 all_earnings[school_id] = progs
