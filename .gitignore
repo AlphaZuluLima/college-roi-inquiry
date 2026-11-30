@@ -2,10 +2,20 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+venv/
+.venv/
+env/
+
+# Secrets
 .env
+.env.*
 
 # Node (if ever added)
 node_modules/
+npm-debug.log*
+
+# Local Playwright test harness (dependencies only, no project code)
+pw_test/
 
 # OS
 .DS_Store
@@ -24,7 +34,7 @@ Thumbs.db
 # Intermediate build/fetch artifacts
 all_schools.js
 va_schools.js
-fetch_all.log
+*.log
 
 # Screenshots
 *.png
