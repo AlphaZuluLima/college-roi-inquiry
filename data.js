@@ -10521,8 +10521,23 @@ const INFLATION            = 0.025;
 // path keeps the comparison apples-to-apples; the salary figures are medians for people who
 // work, so this is the only employment adjustment.
 const EMPLOY_RATE = { hs: 0.958, associate: 0.972, bachelor: 0.975 };
+// Long-run real salary growth for degree holders, after the start → mid-career climb (work
+// years 0–10, which comes from the salary data):
+//   • work years 10–30: the program's growth rate, capped at MIDCAREER_GROWTH_CAP;
+//   • after work year 30: LATE_CAREER_GROWTH, the economy-wide trend (same as the HS path).
+// Basis: long-run real compensation growth ≈ 1–1.5%/yr (BLS); bachelor's earnings plateau
+// around 30 years into a career (Hamilton Project) / mid-40s–mid-50s by age (PayScale);
+// full-time bachelor's holders at 55–59 earn ~60% more than at 25–29 in a single year's
+// cross-section (College Board, Education Pays 2023) — with ~1%/yr economy-wide growth on top,
+// roughly ×2.0–2.5 for an individual from late 20s to late 50s. These settings give ×2.1 for a
+// typical program (e.g. UVA Economics), the conservative end of that range; uncapped program
+// rates (up to 3.4%) gave ×3.0.
+const MIDCAREER_GROWTH_CAP = 0.02;
+const LATE_CAREER_START    = 30;   // work years after graduation
+const LATE_CAREER_GROWTH   = 0.01;
 
 window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   SNAPSHOT_DATE, NEXT_EXPECTED_RELEASE,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
-  FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE };
+  FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
+  MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH };

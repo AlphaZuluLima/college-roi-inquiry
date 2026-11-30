@@ -61,7 +61,10 @@
     return { start, mid, mult };
   }
 
-  function salaryAtYear(start, mid, growth, year) {
+  // Salary in work year `year`: geometric climb from start (year 0) to mid (year 10), then
+  // `growth` per year, switching to `lateGrowth` after `lateStart` work years (career plateau).
+  // Omitting lateGrowth keeps a single rate after year 10 (used by the HS path).
+  function salaryAtYear(start, mid, growth, year, lateGrowth = growth, lateStart = Infinity) {
     const s = Math.max(1, start);
     const m = Math.max(1, mid);
     if (year <= 0) return s;
@@ -69,7 +72,17 @@
       const t = year / 10;
       return Math.exp(Math.log(s) * (1 - t) + Math.log(m) * t);
     }
-    return m * Math.pow(1 + growth, year - 10);
+    const midYears  = Math.min(year, lateStart) - 10;
+    const lateYears = Math.max(0, year - lateStart);
+    return m * Math.pow(1 + growth, midYears) * Math.pow(1 + lateGrowth, lateYears);
+  }
+
+  // Degree holder's salary path: program growth capped at MIDCAREER_GROWTH_CAP for work years
+  // 10–LATE_CAREER_START, then economy-wide LATE_CAREER_GROWTH (see data.js for the basis).
+  // A user override (Tweaks → salary growth) replaces the capped mid-career rate.
+  function degreeSalaryAtYear(salStart, salMid, program, overrideGrowth, year) {
+    const growth = overrideGrowth ?? Math.min(Number(program.growth) || 0, D.MIDCAREER_GROWTH_CAP);
+    return salaryAtYear(salStart, salMid, growth, year, D.LATE_CAREER_GROWTH, D.LATE_CAREER_START);
   }
 
   // ── Shared model pieces (used by both computeROI and compute2plus2) ────────────────────────
@@ -289,8 +302,9 @@
     //   marginal — gain > 0 but less than the cost ("works out, but barely")
     //   negative — NPV ≤ 0
     // Calibrated on every school × offered program in the dataset (in-state, out-of-state, and
-    // $48–75k aid; 3% discount): 4-year median ≈ 3.9×. By median: music and fine arts negative,
-    // psychology and social work marginal, liberal arts moderate, STEM/business/trades strong.
+    // $48–75k aid; 3% discount; capped career growth): 4-year median ≈ 3.1× (about half rate
+    // strong). By median: music and fine arts negative; psychology, social work, sociology,
+    // English and biology marginal; liberal arts and poli-sci moderate; STEM/business/trades strong.
     const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
     if (npv <= 0) verdict = "negative";
@@ -332,7 +346,7 @@
 
     const { salStart, salMid, mult } = salaryProfile(school, program, scenarioMult);
     const empRate = employmentRate(program);
-    const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
+    const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
 
     const pslf = !!opts.pslf;
     const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
@@ -399,7 +413,7 @@
     // Earnings are attributed to the degree-granting university.
     const { salStart, salMid, mult } = salaryProfile(univ, program, scenarioMult);
     const empRate = employmentRate(program);
-    const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
+    const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
 
     const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
 
@@ -501,7 +515,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
   window.ROI_CALC = {
     monthlyPayment, totalLoanInterest,
     getSchool, getProgram, getMultiplier,
-    annualCost, projectedSalary, salaryAtYear,
+    annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,
   };

@@ -183,6 +183,27 @@ for (const [label, args, perYear, total] of [
     `$${Math.round(r.pvCost)}`);
 }
 
+// Career salary path: program growth capped at 2% for work years 10–30, then 1%.
+{
+  const R = W.ROI_DATA;
+  const econ = C.getProgram("economics");           // growth 3.2% → capped
+  const educ = C.getProgram("education");           // growth 1.7% → under the cap, kept
+  const at = (p, y, o) => C.degreeSalaryAtYear(50000, 90000, p, o, y);
+  check("Mid-career growth capped at 2% (economics, 3.2%)",
+    close(at(econ, 20) / at(econ, 19), 1 + R.MIDCAREER_GROWTH_CAP), `${((at(econ, 20) / at(econ, 19) - 1) * 100).toFixed(2)}%/yr`);
+  check("Programs under the cap keep their own rate (education, 1.7%)",
+    close(at(educ, 20) / at(educ, 19), 1 + educ.growth), `${((at(educ, 20) / at(educ, 19) - 1) * 100).toFixed(2)}%/yr`);
+  check("Late career (after year 30) grows at the economy-wide 1%",
+    close(at(econ, 40) / at(econ, 39), 1 + R.LATE_CAREER_GROWTH), `${((at(econ, 40) / at(econ, 39) - 1) * 100).toFixed(2)}%/yr`);
+  check("Start → mid climb (years 0–10) unchanged", close(at(econ, 0), 50000) && close(at(econ, 10), 90000));
+  check("Tweaks override replaces the mid-career rate",
+    close(at(econ, 20, 0.03) / at(econ, 19, 0.03), 1.03), `${((at(econ, 20, 0.03) / at(econ, 19, 0.03) - 1) * 100).toFixed(2)}%/yr`);
+  const u = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "economics",
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 });
+  const ratio = u.series[4 + 35].degreeIncome / u.series[4 + 5].degreeIncome;
+  check("Late-20s → late-50s growth within researched ×2.0–2.5 (UVA Economics)", ratio >= 2.0 && ratio <= 2.5, `×${ratio.toFixed(2)}`);
+}
+
 // #8: PSLF (income-based) payments are not deflated.
 {
   const p = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "computer-science",
