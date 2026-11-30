@@ -71,163 +71,151 @@
     return m * Math.pow(1 + growth, year - 10);
   }
 
-  function computeROI(opts) {
-    const _getSchool  = opts.getSchool  ?? window.ROI_CALC.getSchool;
-    const _getProgram = opts.getProgram ?? window.ROI_CALC.getProgram;
-    const school  = _getSchool(opts.schoolId);
-    const program = _getProgram(opts.programId);
-    if (!school || !program) return null;
+  // ── Shared model pieces (used by both computeROI and compute2plus2) ────────────────────────
 
-    const scenarioMult = opts.scenario === "optimistic" ? 1.12
-                       : opts.scenario === "pessimistic" ? 0.85
-                       : 1.0;
+  function scenarioMultiplier(scenario) {
+    return scenario === "optimistic" ? 1.12
+         : scenario === "pessimistic" ? 0.85
+         : 1.0;
+  }
 
-    const yearly = annualCost(school, { residency: opts.residency, living: opts.living, aid: opts.aid, livingExpenses: opts.livingExpenses ?? 0 });
-    const yearsCount = Math.max(1, Math.round(Number(opts.years) || 4));
-    const totalSticker = yearly.gross * yearsCount;
-    const totalAid = yearly.aid * yearsCount;
+  // AOTC: up to $2,500/yr tax credit for first 5 years of post-secondary study (OBBBA).
+  // Bracket 0 (<$30k): $1,500 (40% refundable cap raised by OBBBA; reliable even at near-zero tax liability).
+  // Brackets 1–3 ($30k–$110k): $2,500 (full credit; OBBBA phaseout $80k–$100k single,
+  //   $160k–$200k MFJ; most families in this range file MFJ and qualify fully).
+  // Bracket 4 ($110k+): $0 (above single phaseout ceiling of $100k; MFJ varies but unknown filing status).
+  // Manual (null): $0 (user controls aid directly).
+  const AOTC_BY_BRACKET = [1500, 2500, 2500, 2500, 0];
+  const AOTC_MAX_YEARS  = 5;
+  function aotcForBracket(incomeBracket) {
+    return (incomeBracket != null && incomeBracket >= 0) ? (AOTC_BY_BRACKET[incomeBracket] ?? 0) : 0;
+  }
 
-    // AOTC: up to $2,500/yr tax credit for first 5 years of post-secondary study (OBBBA).
-    // Bracket 0 (<$30k): $1,500 (40% refundable cap raised by OBBBA; reliable even at near-zero tax liability).
-    // Brackets 1–3 ($30k–$110k): $2,500 (full credit; OBBBA phaseout $80k–$100k single,
-    //   $160k–$200k MFJ; most families in this range file MFJ and qualify fully).
-    // Bracket 4 ($110k+): $0 (above single phaseout ceiling of $100k; MFJ varies but unknown filing status).
-    // Manual (null): $0 (user controls aid directly).
-    const AOTC_BY_BRACKET = [1500, 2500, 2500, 2500, 0];
-    const aotcAnnual = (opts.incomeBracket != null && opts.incomeBracket >= 0)
-      ? (AOTC_BY_BRACKET[opts.incomeBracket] ?? 0)
-      : 0;
-    const aotcYears = Math.min(yearsCount, 5);
-    const totalAotc = aotcAnnual * aotcYears;
+  // Start and mid-career (≈ work year 10) salary for a school × program.
+  // Without Scorecard data: the program's BLS profile scaled by the school multiplier.
+  // With Scorecard data: start from the school-specific sal2yr (it already embeds the school
+  // premium, so the multiplier is not applied again) and grow it by the program's own
+  // mid/start ratio, so the career trajectory has the same shape as the no-Scorecard path —
+  // better data shifts the salary level without flattening the curve.
+  function salaryProfile(school, program, scenarioMult) {
+    const sal = projectedSalary(school, program, { scenarioMult });
+    const sal2yr = (window.ROI_EARNINGS || {})[school.id]?.[program.id]?.sal2yr;
+    if (!sal2yr) return { salStart: sal.start, salMid: sal.mid, mult: sal.mult, fromScorecard: false };
+    const start = Number(program.salary_start), mid = Number(program.salary_mid);
+    const ratio = start > 0 && mid > 0
+      ? mid / start
+      : Math.pow(1 + (Number(program.growth) || 0), 10);
+    const salStart = sal2yr * scenarioMult;
+    return { salStart, salMid: salStart * ratio, mult: sal.mult, fromScorecard: true };
+  }
 
-    const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
+  // 0.7 exponent compresses field-employment distribution toward 1 (calibrated to reduce
+  // over-penalizing fields with moderate placement rates). scenarioMult is NOT applied here —
+  // it affects salary level, not the structural employment probability of the field/school.
+  function employmentRate(school, program) {
+    const raw = school.employ_6mo * Math.pow(program.employ_field, 0.7);
+    return Number.isFinite(raw) ? clamp(raw, 0, 0.99) : 0;
+  }
 
-    // "Borrow everything" model: the full net cost (after AOTC) is financed as a single lump loan
-    // taken at graduation, so the student has no out-of-pocket cost during school — the degree's
-    // cost enters the cash-flow series only as loan payments after graduation.
-    // In practice, students borrow incrementally and subsidized loans defer interest while in school.
-    const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
-    const loanTerm = Number(opts.loanTerm) || 10;
-    const principal = netCost;
-    const stdMonthlyPay = monthlyPayment(principal, loanRate, loanTerm);
+  // Loan repayment for a lump-sum principal taken at graduation: the standard plan, or PSLF
+  // (IBR payments for PSLF_TERM years, then tax-free forgiveness), plus informational
+  // IBR / RAP projections. salStart (year-1 salary) is the AGI proxy.
+  function loanPlan(principal, loanRate, loanTerm, salStart, pslf) {
+    const stdMonthlyPay    = monthlyPayment(principal, loanRate, loanTerm);
     const stdTotalInterest = totalLoanInterest(principal, loanRate, loanTerm);
 
-    const sal = projectedSalary(school, program, { scenarioMult });
-    const scorecard = (window.ROI_EARNINGS || {})[school.id]?.[program.id];
-    const salStart = scorecard?.sal2yr ? scorecard.sal2yr * scenarioMult : sal.start;
-    // When Scorecard sal2yr overrides salStart, project salMid from that same starting point
-    // (sal2yr is ~2 yr post-completion; mid-career is ~10 yr post-completion = 8 more years).
-    // This prevents double-counting the school premium that is already embedded in sal2yr.
-    const salMid = scorecard?.sal2yr
-      ? scorecard.sal2yr * scenarioMult * Math.pow(1 + program.growth, 8)
-      : sal.mid;
-    // 0.7 exponent compresses field-employment distribution toward 1 (calibrated to reduce
-    // over-penalizing fields with moderate placement rates). scenarioMult is NOT applied here —
-    // it affects salary level, not the structural employment probability of the field/school.
-    const rawEmpRate = school.employ_6mo * Math.pow(program.employ_field, 0.7);
-    const empRate = Number.isFinite(rawEmpRate) ? clamp(rawEmpRate, 0, 0.99) : 0;
-    const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
-
     // Repayment plan projections (informational — shown alongside result, not used in series).
-    // Uses year-1 salary as AGI proxy. RAP rate = min(10%, floor(AGI/$10k)+1%).
+    // RAP rate = min(10%, floor(AGI/$10k)+1%).
     // NOTE: RAP also specifies a $50/month reduction per dependent (min $10/month), which is
     // omitted here because household size is unknown. RAP payments are overstated for borrowers
     // with dependents.
-    const ibrNewMonthly  = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
-    const rapRatePct     = Math.min(10, Math.floor(salStart / 10000) + 1);
-    const rapMonthly     = principal > 0 ? (salStart * rapRatePct / 100) / 12 : 0;
+    const ibrNewMonthly = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
+    const rapRatePct    = Math.min(10, Math.floor(salStart / 10000) + 1);
+    const rapMonthly    = principal > 0 ? (salStart * rapRatePct / 100) / 12 : 0;
     const repayment = {
-      standard: { monthly: stdMonthlyPay, termYears: loanTerm,  forgives: false },
-      ibr:      { monthly: ibrNewMonthly, termYears: 20,        forgives: true  },
-      rap:      { monthly: rapMonthly,    termYears: 30,        forgives: true  },
+      standard: { monthly: stdMonthlyPay, termYears: loanTerm, forgives: false },
+      ibr:      { monthly: ibrNewMonthly, termYears: 20,       forgives: true  },
+      rap:      { monthly: rapMonthly,    termYears: 30,       forgives: true  },
     };
 
-    // PSLF: IBR (new) payments for 10 years, then tax-free forgiveness.
-    // IBR payment = max(0, (AGI − 150% FPL) × 10% / 12); AGI proxied by year-1 salary.
-    const pslf = !!opts.pslf;
-    const pslfMonthlyPay = pslf
-      ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12)
-      : null;
+    if (!pslf) {
+      return {
+        monthlyPay: stdMonthlyPay, termYears: loanTerm,
+        totalInterest: stdTotalInterest, totalAllIn: principal + stdTotalInterest,
+        pslfForgiven: 0, repayment,
+      };
+    }
+
+    // PSLF: IBR (new) payment = max(0, (AGI − 150% FPL) × 10% / 12).
+    const pslfMonthlyPay = ibrNewMonthly; // already 0 when nothing is borrowed
     // Remaining balance after PSLF_TERM years of IBR payments (standard amortization formula).
-    const pslfForgiven = (() => {
-      if (!pslf || principal <= 0) return 0;
+    let pslfForgiven = 0;
+    if (principal > 0) {
       const r = loanRate / 12;
       const n = PSLF_TERM * 12;
       const grown = principal * Math.pow(1 + r, n);
       const paid  = r > 0
         ? pslfMonthlyPay * ((Math.pow(1 + r, n) - 1) / r)
         : pslfMonthlyPay * n;
-      return Math.max(0, grown - paid);
-    })();
-    const pslfTotalPaid = pslf ? pslfMonthlyPay * 12 * PSLF_TERM : null;
+      pslfForgiven = Math.max(0, grown - paid);
+    }
+    const pslfTotalPaid = pslfMonthlyPay * 12 * PSLF_TERM;
+    return {
+      monthlyPay: pslfMonthlyPay, termYears: PSLF_TERM,
+      totalInterest: Math.max(0, pslfTotalPaid - principal), totalAllIn: pslfTotalPaid,
+      pslfForgiven, repayment,
+    };
+  }
 
-    const activeLoanTerm   = pslf ? PSLF_TERM : loanTerm;
-    const monthlyPay       = pslf ? pslfMonthlyPay : stdMonthlyPay;
-    const totalInterest    = pslf ? Math.max(0, pslfTotalPaid - principal) : stdTotalInterest;
-    const totalAllIn       = pslf ? pslfTotalPaid : principal + stdTotalInterest;
-
+  // Cash-flow series. "Borrow everything" model: the full net cost is financed as one lump loan
+  // taken at graduation, so school years carry no income and no out-of-pocket cost — the degree's
+  // cost enters only as loan payments after graduation. (In practice, students borrow
+  // incrementally and subsidized loans defer interest while in school.)
+  function buildSeries({ yearsCount, expectedAnnual, monthlyPay, termYears, totalAllIn, phaseOf, discount }) {
     const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr);
-
-    const horizon = HORIZON_YEARS;
     const series = [];
-    let cumDegreeNet = 0;
-    let cumHsNet = 0;
-    let cumInvestAlt = 0;
-    let cumDegreeIncome = 0;
+    let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0, cumDegreeIncome = 0;
     let costRecoveryYear = null; // when cumulative earnings cover everything repaid on the loan
-    let beatHsYear = null;      // when cumDegreeNet >= cumHsNet (degree outearns HS path)
+    let beatHsYear = null;       // when cumDegreeNet >= cumHsNet (degree outearns HS path)
     let workYear = 0;
 
-    for (let y = 0; y < horizon; y++) {
-      let degreeIncome = 0;
-      let degreeExpense = 0;
-      let hsIncome = hsAnnual(y);
+    for (let y = 0; y < HORIZON_YEARS; y++) {
+      let degreeIncome = 0, degreeExpense = 0;
+      const hsIncome = hsAnnual(y);
 
-      // School years: no income and no out-of-pocket cost (everything is borrowed).
       if (y >= yearsCount) {
         degreeIncome = expectedAnnual(workYear);
-        if (workYear < activeLoanTerm) {
-          degreeExpense = monthlyPay * 12;
-        }
+        if (workYear < termYears) degreeExpense = monthlyPay * 12;
         workYear++;
       }
 
-      cumDegreeNet += (degreeIncome - degreeExpense);
+      cumDegreeNet    += (degreeIncome - degreeExpense);
       cumDegreeIncome += degreeIncome;
-      cumHsNet += hsIncome;
-
+      cumHsNet        += hsIncome;
       // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
       cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
 
       if (costRecoveryYear === null && y >= yearsCount && cumDegreeIncome >= totalAllIn) costRecoveryYear = y;
-      if (beatHsYear === null && cumDegreeNet >= cumHsNet && y >= yearsCount) beatHsYear = y;
+      if (beatHsYear === null && y >= yearsCount && cumDegreeNet >= cumHsNet) beatHsYear = y;
 
-      series.push({
-        year: y,
-        age: 18 + y,
-        degreeNet: cumDegreeNet,
-        hsNet: cumHsNet,
+      const point = {
+        year: y, age: 18 + y,
+        degreeNet: cumDegreeNet, hsNet: cumHsNet,
         investAlt: cumInvestAlt + cumHsNet,
-        degreeIncome,
-        degreeExpense,
-        hsIncome,
-      });
+        degreeIncome, degreeExpense, hsIncome,
+      };
+      if (phaseOf) point.phase = phaseOf(y);
+      series.push(point);
     }
 
-    const lifetimeDegree = series[series.length - 1].degreeNet;
-    const lifetimeHs = series[series.length - 1].hsNet;
-    const lifetimeInvest = series[series.length - 1].investAlt;
-    const netRoi = lifetimeDegree - lifetimeHs;
-    const lifetimeEarningsGross = series.reduce((a, s) => a + s.degreeIncome, 0);
+    const last = series[series.length - 1];
+    const lifetimeDegree = last.degreeNet;
+    const lifetimeHs     = last.hsNet;
+    const netRoi         = lifetimeDegree - lifetimeHs;
 
-    const discount = opts.discountRate ?? 0.03;
     let npv = 0;
-    for (const s of series) {
+    for (const s of series)
       npv += (s.degreeIncome - s.degreeExpense - s.hsIncome) / Math.pow(1 + discount, s.year);
-    }
-
-    const monthlyIncomeYr1 = expectedAnnual(0) / 12;
-    const debtBurden = monthlyPay / Math.max(1, monthlyIncomeYr1);
 
     let verdict;
     if (netRoi > 800000 && (beatHsYear ?? 99) - yearsCount <= 10) verdict = "strong";
@@ -236,23 +224,71 @@
     else verdict = "negative";
 
     return {
+      series, costRecoveryYear, beatHsYear,
+      lifetimeDegree, lifetimeHs, lifetimeInvest: last.investAlt, netRoi,
+      lifetimeEarningsGross: series.reduce((a, s) => a + s.degreeIncome, 0),
+      npv, verdict,
+    };
+  }
+
+  // ── Standard: one school for the whole degree ──────────────────────────────────────────────
+
+  function computeROI(opts) {
+    const _getSchool  = opts.getSchool  ?? window.ROI_CALC.getSchool;
+    const _getProgram = opts.getProgram ?? window.ROI_CALC.getProgram;
+    const school  = _getSchool(opts.schoolId);
+    const program = _getProgram(opts.programId);
+    if (!school || !program) return null;
+
+    const scenarioMult = scenarioMultiplier(opts.scenario);
+
+    const yearly = annualCost(school, { residency: opts.residency, living: opts.living, aid: opts.aid, livingExpenses: opts.livingExpenses ?? 0 });
+    const yearsCount = Math.max(1, Math.round(Number(opts.years) || 4));
+    const totalSticker = yearly.gross * yearsCount;
+    const totalAid = yearly.aid * yearsCount;
+
+    const aotcAnnual = aotcForBracket(opts.incomeBracket);
+    const totalAotc = aotcAnnual * Math.min(yearsCount, AOTC_MAX_YEARS);
+    const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
+
+    const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
+    const loanTerm = Number(opts.loanTerm) || 10;
+    const principal = netCost;
+
+    const { salStart, salMid, mult } = salaryProfile(school, program, scenarioMult);
+    const empRate = employmentRate(school, program);
+    const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
+
+    const pslf = !!opts.pslf;
+    const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
+
+    const out = buildSeries({
+      yearsCount, expectedAnnual,
+      monthlyPay: loan.monthlyPay, termYears: loan.termYears, totalAllIn: loan.totalAllIn,
+      discount: opts.discountRate ?? 0.03,
+    });
+
+    const monthlyIncomeYr1 = expectedAnnual(0) / 12;
+    const debtBurden = loan.monthlyPay / Math.max(1, monthlyIncomeYr1);
+
+    return {
       school, program,
       yearly, yearsCount,
       totalSticker, totalAid, netCost,
-      principal, monthlyPay, totalInterest, totalAllIn,
-      loanTerm: activeLoanTerm,
-      loanPaidOffAge: principal > 0 ? 18 + yearsCount + activeLoanTerm : null,
-      salStart, salMid, empRate, salaryMult: sal.mult,
-      series,
-      costRecoveryYear, beatHsYear,
-      lifetimeDegree, lifetimeHs, lifetimeInvest, netRoi, lifetimeEarningsGross,
-      npv, debtBurden, verdict,
+      principal, monthlyPay: loan.monthlyPay, totalInterest: loan.totalInterest, totalAllIn: loan.totalAllIn,
+      loanTerm: loan.termYears,
+      loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
+      salStart, salMid, empRate, salaryMult: mult,
+      ...out,
+      debtBurden,
       monthlyIncomeYr1,
-      pslf, pslfForgiven,
+      pslf, pslfForgiven: loan.pslfForgiven,
       aotcAnnual, totalAotc,
-      repayment,
+      repayment: loan.repayment,
     };
   }
+
+  // ── 2+2: two years at a community college, then two at a transfer university ───────────────
 
   function compute2plus2(opts) {
     const _getSchool  = opts.getSchool  ?? window.ROI_CALC.getSchool;
@@ -262,92 +298,54 @@
     const program = _getProgram(opts.programId);
     if (!cc || !univ || !program) return null;
 
-    const scenarioMult = opts.scenario === "optimistic" ? 1.12
-                       : opts.scenario === "pessimistic" ? 0.85
-                       : 1.0;
+    const scenarioMult = scenarioMultiplier(opts.scenario);
 
     const ccYearly   = annualCost(cc,   { residency: opts.residencyCC   ?? "in", living: opts.livingCC   ?? "with-parents", aid: opts.aidCC   ?? 0, livingExpenses: opts.livingExpensesCC   ?? 0 });
     const univYearly = annualCost(univ, { residency: opts.residencyUniv ?? "in", living: opts.livingUniv ?? "on-campus",    aid: opts.aidUniv ?? 0, livingExpenses: opts.livingExpensesUniv ?? 0 });
+    const yearsCount = 4;
+
+    // AOTC applies to all four years (within the AOTC_MAX_YEARS limit). The credit is capped at
+    // each phase's net cost so a cheap CC phase can't produce a negative cost.
+    const aotcAnnual = aotcForBracket(opts.incomeBracket);
+    const ccAotc     = Math.min(ccYearly.net,   aotcAnnual) * 2;
+    const univAotc   = Math.min(univYearly.net, aotcAnnual) * 2;
+    const totalAotc  = ccAotc + univAotc;
 
     const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
     const loanTerm = Number(opts.loanTerm) || 10;
-    const ccNetCost   = Math.max(0, ccYearly.net)   * 2;
-    const univNetCost = Math.max(0, univYearly.net) * 2;
+    const ccNetCost   = ccYearly.net   * 2 - ccAotc;
+    const univNetCost = univYearly.net * 2 - univAotc;
     const principal   = ccNetCost + univNetCost;
-    const monthlyPay  = monthlyPayment(principal, loanRate, loanTerm);
-    const totalInterest = totalLoanInterest(principal, loanRate, loanTerm);
     const totalAid    = (ccYearly.aid + univYearly.aid) * 2;
-    const totalAllIn  = principal + totalInterest;
 
-    // Direct 4-year at transfer school for comparison (same residency/living/aid as univ phase)
-    const directYearly      = univYearly;
-    const directNetCost     = Math.max(0, directYearly.net) * 4;
-    const directPrincipal   = directNetCost;
-    const directMonthlyPay  = monthlyPayment(directPrincipal, loanRate, loanTerm);
-    const directTotalInterest = totalLoanInterest(directPrincipal, loanRate, loanTerm);
-    const savings = directNetCost - (ccNetCost + univNetCost);
-
-    const sal      = projectedSalary(univ, program, { scenarioMult });
-    const scorecard2p2 = (window.ROI_EARNINGS || {})[univ.id]?.[program.id];
-    const salStart = scorecard2p2?.sal2yr ? scorecard2p2.sal2yr * scenarioMult : sal.start;
-    const salMid   = sal.mid;
-    const rawEmpRate2 = univ.employ_6mo * Math.pow(program.employ_field, 0.7) * scenarioMult;
-    const empRate  = Number.isFinite(rawEmpRate2) ? clamp(rawEmpRate2, 0, 0.99) : 0;
+    const pslf = !!opts.pslf;
+    // Earnings are attributed to the degree-granting university.
+    const { salStart, salMid, mult } = salaryProfile(univ, program, scenarioMult);
+    const empRate = employmentRate(univ, program);
     const expectedAnnual = (yr) => salaryAtYear(salStart, salMid, opts.salaryGrowth ?? program.growth, yr) * empRate;
 
-    const ibrNew2p2   = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
-    const rapRate2p2  = Math.min(10, Math.floor(salStart / 10000) + 1);
-    const repayment   = {
-      standard: { monthly: monthlyPay,    termYears: loanTerm, forgives: false },
-      ibr:      { monthly: ibrNew2p2,     termYears: 20,       forgives: true  },
-      rap:      { monthly: (salStart * rapRate2p2 / 100) / 12, termYears: 30, forgives: true },
-    };
+    const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
 
-    const hsAnnual = (yr) => salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, yr);
+    // Direct 4-year at transfer school for comparison (same residency/living/aid/AOTC/PSLF as univ phase)
+    const directAotc          = Math.min(univYearly.net, aotcAnnual) * 4;
+    const directNetCost       = univYearly.net * 4 - directAotc;
+    const directPrincipal     = directNetCost;
+    const directLoan          = loanPlan(directPrincipal, loanRate, loanTerm, salStart, pslf);
+    const directMonthlyPay    = directLoan.monthlyPay;
+    const directTotalInterest = directLoan.totalInterest;
+    const directTotalAllIn    = directLoan.totalAllIn;
+    const savings = directNetCost - principal;
 
-    // "Borrow everything" model (same as computeROI): both phases are financed by one loan
-    // repaid after graduation, so school years carry no out-of-pocket cost.
-    const series = [];
-    let cumDegreeNet = 0, cumHsNet = 0, cumInvestAlt = 0, cumDegreeIncome = 0;
-    let costRecoveryYear = null, beatHsYear = null, workYear = 0;
+    const out = buildSeries({
+      yearsCount, expectedAnnual,
+      monthlyPay: loan.monthlyPay, termYears: loan.termYears, totalAllIn: loan.totalAllIn,
+      phaseOf: (y) => y < 2 ? "cc" : y < 4 ? "univ" : "work",
+      discount: opts.discountRate ?? 0.03,
+    });
 
-    for (let y = 0; y < HORIZON_YEARS; y++) {
-      let degreeIncome = 0, degreeExpense = 0;
-      const hsIncome = hsAnnual(y);
-
-      if (y >= 4) {
-        degreeIncome = expectedAnnual(workYear);
-        if (workYear < loanTerm) degreeExpense = monthlyPay * 12;
-        workYear++;
-      }
-
-      cumDegreeNet    += (degreeIncome - degreeExpense);
-      cumDegreeIncome += degreeIncome;
-      cumHsNet        += hsIncome;
-      // "Invest the cost" alternative: invest each loan payment at the time it would be paid.
-      cumInvestAlt = cumInvestAlt * (1 + D.SP500_REAL_RETURN) + degreeExpense;
-      if (costRecoveryYear === null && y >= 4 && cumDegreeIncome >= totalAllIn) costRecoveryYear = y;
-      if (beatHsYear    === null && y >= 4 && cumDegreeNet >= cumHsNet) beatHsYear = y;
-
-      series.push({
-        year: y, age: 18 + y,
-        degreeNet: cumDegreeNet, hsNet: cumHsNet,
-        investAlt: cumInvestAlt + cumHsNet,
-        degreeIncome, degreeExpense, hsIncome,
-        phase: y < 2 ? "cc" : y < 4 ? "univ" : "work",
-      });
-    }
-
-    const last                  = series[series.length - 1];
-    const lifetimeDegree        = last.degreeNet;
-    const lifetimeHs            = last.hsNet;
-    const lifetimeInvest        = last.investAlt;
-    const lifetimeEarningsGross = series.reduce((a, s) => a + s.degreeIncome, 0);
-    const netRoi                = lifetimeDegree - lifetimeHs;
-    const totalNetCost          = ccNetCost + univNetCost;
-    const totalSticker          = ccYearly.gross * 2 + univYearly.gross * 2;
-    const netCost               = totalNetCost;
-    const yearsCount            = 4;
+    const totalNetCost = principal;
+    const totalSticker = ccYearly.gross * 2 + univYearly.gross * 2;
+    const netCost      = totalNetCost;
 
     // Synthetic blended yearly so all chart components (CostStack, Sankey) work unchanged:
     // yearly.X * yearsCount == actual 4-year total for each cost category
@@ -357,39 +355,32 @@
       books:     (ccYearly.books     * 2 + univYearly.books     * 2) / 4,
       gross:     totalSticker / 4,
       aid:       totalAid / 4,
-      net:       netCost / 4,
+      net:       (ccYearly.net * 2 + univYearly.net * 2) / 4, // before AOTC, matching computeROI
     };
 
     // Synthetic school with combined short name so ResultsView labels read correctly
     const school = { ...univ, short: `${cc.short}→${univ.short}`, _is2plus2: true };
 
-    const discount = opts.discountRate ?? 0.03;
-    let npv = 0;
-    for (const s of series)
-      npv += (s.degreeIncome - s.degreeExpense - s.hsIncome) / Math.pow(1 + discount, s.year);
-
     const monthlyIncomeYr1 = expectedAnnual(0) / 12;
-    const debtBurden = monthlyPay / Math.max(1, monthlyIncomeYr1);
-    const verdict = netRoi > 800000 && (beatHsYear ?? 99) - 4 <= 10 ? "strong"
-                  : netRoi > 250000 ? "moderate"
-                  : netRoi > 0 ? "marginal" : "negative";
+    const debtBurden = loan.monthlyPay / Math.max(1, monthlyIncomeYr1);
 
     return {
       // 2+2-specific
       cc, univ, ccYearly, univYearly, ccNetCost, univNetCost, totalNetCost,
-      directNetCost, directPrincipal, directMonthlyPay, directTotalInterest, savings,
+      ccAotc, univAotc, directAotc,
+      directNetCost, directPrincipal, directMonthlyPay, directTotalInterest, directTotalAllIn, savings,
       // computeROI-compatible shape (consumed by ResultsView + all charts)
       school, program, yearly, yearsCount,
-      totalSticker, totalAid, netCost, totalAllIn,
-      principal, monthlyPay, totalInterest,
-      loanTerm,
-      loanPaidOffAge: principal > 0 ? 18 + yearsCount + loanTerm : null,
-      salStart, salMid, empRate, salaryMult: sal.mult,
-      series, costRecoveryYear, beatHsYear,
-      lifetimeDegree, lifetimeHs, lifetimeInvest, lifetimeEarningsGross, netRoi,
-      npv, debtBurden, verdict, monthlyIncomeYr1,
-      repayment,
-      pslf: false, pslfForgiven: 0, aotcAnnual: 0, totalAotc: 0,
+      totalSticker, totalAid, netCost,
+      principal, monthlyPay: loan.monthlyPay, totalInterest: loan.totalInterest, totalAllIn: loan.totalAllIn,
+      loanTerm: loan.termYears,
+      loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
+      salStart, salMid, empRate, salaryMult: mult,
+      ...out,
+      debtBurden, monthlyIncomeYr1,
+      repayment: loan.repayment,
+      pslf, pslfForgiven: loan.pslfForgiven,
+      aotcAnnual, totalAotc,
     };
   }
 

@@ -324,15 +324,21 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
         </Field>
       </div>
 
-      <label className={"pslf-toggle" + (pslf ? " on" : "")}>
-        <input type="checkbox" checked={!!pslf} onChange={e => onPslfChange(e.target.checked)} />
-        <span className="pslf-toggle-check" aria-hidden="true">{pslf ? "✓" : ""}</span>
-        <span className="pslf-toggle-text">
-          PSLF pathway
-          <span className="pslf-toggle-sub">Government or 501(c)(3) employer — models 10 yrs of IBR payments then tax-free forgiveness</span>
-        </span>
-      </label>
+      <PslfToggle pslf={pslf} onPslfChange={onPslfChange} />
     </div>
+  );
+}
+
+function PslfToggle({ pslf, onPslfChange }) {
+  return (
+    <label className={"pslf-toggle" + (pslf ? " on" : "")}>
+      <input type="checkbox" checked={!!pslf} onChange={e => onPslfChange(e.target.checked)} />
+      <span className="pslf-toggle-check" aria-hidden="true">{pslf ? "✓" : ""}</span>
+      <span className="pslf-toggle-text">
+        PSLF pathway
+        <span className="pslf-toggle-sub">Government or 501(c)(3) employer — models 10 yrs of IBR payments then tax-free forgiveness</span>
+      </span>
+    </label>
   );
 }
 
@@ -368,4 +374,4 @@ function NumInput({ value, onChange, prefix, suffix, step = 1, sublabel }) {
   );
 }
 
-Object.assign(window, { Combobox, Info, HeroStat, InputsPanel, Field, Segment, NumInput, IncomeSel, TWEAK_DEFAULTS });
+Object.assign(window, { Combobox, Info, HeroStat, InputsPanel, PslfToggle, Field, Segment, NumInput, IncomeSel, TWEAK_DEFAULTS });

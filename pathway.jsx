@@ -10,6 +10,7 @@ function PathwayPanel({
   inputs, setInput,
   customSchools = [], customPrograms = [],
   incomeBracket, onIncomeBracketChange,
+  pslf, onPslfChange,
 }) {
   const [showAll, setShowAll] = useState(false);
 
@@ -168,6 +169,8 @@ function PathwayPanel({
             suffix="%" step={0.1} />
         </Field>
       </div>
+
+      <PslfToggle pslf={pslf} onPslfChange={onPslfChange} />
     </div>
   );
 }
@@ -179,9 +182,10 @@ function PathwaySummary({ result }) {
   const {
     cc, univ,
     ccYearly, univYearly, ccNetCost, univNetCost,
-    principal, monthlyPay, totalInterest,
-    directNetCost, directMonthlyPay, directTotalInterest,
-    savings,
+    principal, monthlyPay, totalInterest, totalAllIn,
+    ccAotc, univAotc, directAotc, totalAotc,
+    directNetCost, directMonthlyPay, directTotalInterest, directTotalAllIn,
+    savings, pslf,
   } = result;
 
   const n = v => Number(v) || 0;
@@ -190,11 +194,14 @@ function PathwaySummary({ result }) {
     { lbl: "Room & board",  cc: n(ccYearly.roomBoard)  * 2, univ: n(univYearly.roomBoard)  * 2, direct: n(univYearly.roomBoard)  * 4 },
     { lbl: "Books",         cc: n(ccYearly.books)      * 2, univ: n(univYearly.books)      * 2, direct: n(univYearly.books)      * 4 },
     { lbl: "Aid received",  cc: -n(ccYearly.aid)       * 2, univ: -n(univYearly.aid)       * 2, direct: -n(univYearly.aid)       * 4, neg: true },
+    ...(totalAotc > 0
+      ? [{ lbl: "AOTC tax credit", cc: -n(ccAotc), univ: -n(univAotc), direct: -n(directAotc), neg: true }]
+      : []),
     { lbl: "Net cost",      cc: ccNetCost,                   univ: univNetCost,                   direct: directNetCost, bold: true },
-    { lbl: "Loan interest", cc: null, univ: null, direct: null,
+    { lbl: pslf ? "Paid beyond principal" : "Loan interest", cc: null, univ: null, direct: null,
       total: totalInterest, directTotal: directTotalInterest },
-    { lbl: "Total all-in",  cc: null, univ: null, direct: null,
-      total: principal + totalInterest, directTotal: directNetCost + directTotalInterest, bold: true },
+    { lbl: pslf ? "Total IBR payments" : "Total all-in", cc: null, univ: null, direct: null,
+      total: totalAllIn, directTotal: directTotalAllIn, bold: true },
   ];
 
   return (

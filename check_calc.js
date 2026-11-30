@@ -38,4 +38,33 @@ const results = [
     loanTerm: 10, loanRate: 0.0639,
   })),
 ];
+function check(label, ok, detail) {
+  console.log(`${ok ? "OK  " : "FAIL"} ${label}${detail ? `\n     ${detail}` : ""}`);
+  results.push(!!ok);
+}
+const close = (a, b) => Math.abs(a - b) < 0.01;
+
+// #3: Scorecard-backed salaries keep the program's mid/start trajectory.
+const cs = C.computeROI({
+  schoolId: "university-of-virginia-main-campus", programId: "computer-science",
+  residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639,
+});
+check("Scorecard salMid/salStart matches program ratio",
+  close(cs.salMid / cs.salStart, cs.program.salary_mid / cs.program.salary_start),
+  `salStart ${Math.round(cs.salStart)} → salMid ${Math.round(cs.salMid)} (program ${cs.program.salary_start} → ${cs.program.salary_mid})`);
+
+// #2: 2+2 uses the same salary, employment, AOTC and PSLF model as computeROI.
+const ccId = W.ROI_DATA.SCHOOLS.find(s => s.type === "Public 2-yr").id;
+for (const scenario of ["base", "optimistic", "pessimistic"]) {
+  const common = { programId: "computer-science", scenario, incomeBracket: 1, pslf: true, loanTerm: 10, loanRate: 0.0639 };
+  const std = C.computeROI({ ...common, schoolId: "university-of-virginia-main-campus", residency: "in", years: 4, living: "on-campus", aid: 0 });
+  const p22 = C.compute2plus2({ ...common, ccId, univId: "university-of-virginia-main-campus" });
+  check(`2+2 matches standard salary/employment model (${scenario})`,
+    close(p22.salStart, std.salStart) && close(p22.salMid, std.salMid) && close(p22.empRate, std.empRate),
+    `empRate ${p22.empRate.toFixed(3)} vs ${std.empRate.toFixed(3)}`);
+  check(`2+2 applies AOTC and PSLF (${scenario})`,
+    p22.totalAotc > 0 && p22.pslf === true && close(p22.monthlyPay, std.monthlyPay),
+    `AOTC ${p22.totalAotc} · PSLF payment ${Math.round(p22.monthlyPay)}/mo`);
+}
+
 process.exit(results.every(Boolean) ? 0 : 1);

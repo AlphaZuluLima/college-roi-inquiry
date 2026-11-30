@@ -164,8 +164,9 @@ function App() {
 
   const pathwayOpts = mUseMemo(() => ({
     ...pathwayInputs, salaryGrowth: t.salaryGrowth, discountRate: t.discountRate, scenario: t.scenario,
+    pslf, incomeBracket,
     getSchool, getProgram,
-  }), [pathwayInputs, t.salaryGrowth, t.discountRate, t.scenario, getSchool, getProgram]);
+  }), [pathwayInputs, t.salaryGrowth, t.discountRate, t.scenario, pslf, incomeBracket, getSchool, getProgram]);
 
   const result = mUseMemo(
     () => mode === "standard" ? computeROI(opts) : compute2plus2(pathwayOpts),
@@ -229,7 +230,8 @@ function App() {
                          pslf={pslf} onPslfChange={setPslf} />
           : <PathwayPanel inputs={pathwayInputs} setInput={setPathwayInput}
                           customSchools={customSchools} customPrograms={customPrograms}
-                          incomeBracket={incomeBracket} onIncomeBracketChange={onIncomeBracketChange} />
+                          incomeBracket={incomeBracket} onIncomeBracketChange={onIncomeBracketChange}
+                          pslf={pslf} onPslfChange={setPslf} />
         }
 
         {mode === "standard" && compareOn && (
