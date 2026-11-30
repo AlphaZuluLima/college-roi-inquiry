@@ -428,6 +428,27 @@
     };
   }
 
+  // How a dependent student's net cost (after grants and aid) would actually be paid each year
+  // under federal loan limits: the student's own Direct Loans first (annual and lifetime caps),
+  // then Parent PLUS (annual and lifetime caps), and anything left is a gap that federal loans
+  // don't cover (private loans — nearly always needing a co-signer — or savings and work).
+  // Informational: the ROI math still assumes everything is borrowed at the student loan rate.
+  function fundingPlan(netByYear) {
+    const F = D.FEDERAL_AID;
+    let directUsed = 0, plusUsed = 0;
+    const years = netByYear.map((n, y) => {
+      const need = Math.max(0, n);
+      const lvl = Math.min(y, F.directAnnual.length - 1);
+      const student = Math.min(need, F.directAnnual[lvl], Math.max(0, F.directAggregate - directUsed));
+      directUsed += student;
+      const plus = Math.min(need - student, F.plusAnnual, Math.max(0, F.plusLifetime - plusUsed));
+      plusUsed += plus;
+      return { year: y + 1, need, student, plus, gap: Math.max(0, need - student - plus) };
+    });
+    const sum = (k) => years.reduce((a, r) => a + r[k], 0);
+    return { years, totalNeed: sum("need"), totalStudent: sum("student"), totalPlus: sum("plus"), totalGap: sum("gap") };
+  }
+
   // The "My chance of finishing" input: a 0–1 override, or empty/null for the default.
   function resolveChance(override, dflt) {
     const o = Number(override);
@@ -454,7 +475,7 @@
     const totalAotc = aotcAnnual * Math.min(yearsCount, AOTC_MAX_YEARS);
     const netCost = Math.max(0, yearly.net * yearsCount - totalAotc);
 
-    const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
+    const loanRate = Number(opts.loanRate) || D.FED_LOAN_RATE;
     const loanTerm = Number(opts.loanTerm) || 10;
     const principal = netCost;
 
@@ -500,6 +521,8 @@
       // principal = amount borrowed; totalInterest includes interest accrued in school + grace.
       principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
       balanceAtRepayment: balance,
+      funding: fundingPlan(Array(yearsCount).fill(yearly.net)),
+      incomeBracket: opts.incomeBracket ?? null,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
@@ -537,7 +560,7 @@
     const totalAotc  = ccAotc + univAotc;
     const aotcAnnual = totalAotc / 4; // average per year, for display
 
-    const loanRate = Number(opts.loanRate) || 0.0639; // fall back to 2025–26 federal undergraduate rate
+    const loanRate = Number(opts.loanRate) || D.FED_LOAN_RATE;
     const loanTerm = Number(opts.loanTerm) || 10;
     const ccNetCost   = ccYearly.net   * 2 - ccAotc;
     const univNetCost = univYearly.net * 2 - univAotc;
@@ -625,6 +648,8 @@
       totalSticker, totalAid, netCost,
       principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
       balanceAtRepayment: balance,
+      funding: fundingPlan([ccYearly.net, ccYearly.net, univYearly.net, univYearly.net]),
+      incomeBracket: opts.incomeBracket ?? null,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
@@ -677,7 +702,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
     monthlyPayment, totalLoanInterest,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
-    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, hsAnnual, hsCurve, balanceAtRepayment,
+    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, hsAnnual, hsCurve, balanceAtRepayment, fundingPlan,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,
   };

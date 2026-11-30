@@ -26,7 +26,7 @@ function App() {
     aid: 0,
     aidTouched: false,
     loanTerm: 10,
-    loanRate: 0.0639,
+    loanRate: D.FED_LOAN_RATE,
     finishChance: null,
   });
   const [compareOn, setCompareOn] = mUseState(false);
@@ -34,14 +34,14 @@ function App() {
     schoolId: "university-of-virginia-main-campus", programId: "computer-science",
     residency: "in", years: 4, living: "on-campus", livingExpenses: 0,
     aid: 0, aidTouched: false,
-    loanTerm: 10, loanRate: 0.0639, finishChance: null,
+    loanTerm: 10, loanRate: D.FED_LOAN_RATE, finishChance: null,
   });
   const [pathwayInputs, setPathwayInputs] = mUseState(() => {
     return {
       ccId: DEFAULT_CC, univId: DEFAULT_UNIV, programId: "liberal-arts",
       residencyCC: "in",   livingCC: "with-parents", livingExpensesCC:   0, aidCC:   0, aidCCTouched:   false,
       residencyUniv: "in", livingUniv: "on-campus",  livingExpensesUniv: 0, aidUniv: 0, aidUnivTouched: false,
-      loanTerm: 10, loanRate: 0.0639, finishChance: null,
+      loanTerm: 10, loanRate: D.FED_LOAN_RATE, finishChance: null,
     };
   });
 

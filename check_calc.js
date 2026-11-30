@@ -255,6 +255,28 @@ for (const [label, args, perYear, total] of [
     o.ifLeave.netRoi !== b.ifLeave.netRoi, `if leave: $${Math.round(b.ifLeave.netRoi / 1000)}k → $${Math.round(o.ifLeave.netRoi / 1000)}k`);
 }
 
+// "How you'd pay for it": federal loan limits applied year by year.
+{
+  const F = W.ROI_DATA.FEDERAL_AID;
+  const fp = C.fundingPlan([40000, 40000, 40000, 40000]);
+  check("Student loans follow annual caps ($5.5k/$6.5k/$7.5k/$7.5k)",
+    fp.years.map(y => y.student).join() === "5500,6500,7500,7500" && fp.totalStudent === 27000,
+    fp.years.map(y => y.student).join(" / "));
+  check("Parent PLUS capped at $20k/yr and $65k lifetime; remainder is the gap",
+    fp.years.map(y => y.plus).join() === "20000,20000,20000,5000" && fp.totalPlus === F.plusLifetime &&
+    close(fp.totalGap, 160000 - 27000 - 65000),
+    `PLUS ${fp.years.map(y => y.plus).join("/")} · gap $${fp.totalGap}`);
+  const six = C.fundingPlan(Array(6).fill(10000));
+  check("Student loans stop at the $31k lifetime cap", six.totalStudent === F.directAggregate,
+    six.years.map(y => y.student).join(" / "));
+  const cheap = C.fundingPlan([3000, 3000]);
+  check("Cheap program: covered by student loans alone", cheap.totalPlus === 0 && cheap.totalGap === 0);
+  const u = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "liberal-arts",
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0652 });
+  check("Results include the funding plan (UVA, no aid)", u.funding && close(u.funding.totalNeed, u.yearly.net * 4),
+    `need $${Math.round(u.funding.totalNeed)} · student $${u.funding.totalStudent} · PLUS $${u.funding.totalPlus} · gap $${Math.round(u.funding.totalGap)}`);
+}
+
 // Completion risk: results are the probability-weighted average of finishing and leaving.
 {
   const R = W.ROI_DATA;

@@ -10499,7 +10499,7 @@ const SOURCES = {
   completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"2024", cadence:"Annual" },
-  loanRate:   { src:"Federal Student Aid",                            vintage:"2025–26 award year",            released:"July 2025",   cadence:"Annual (July 1)" },
+  loanRate:   { src:"Federal Student Aid",                            vintage:"2026–27 award year",            released:"May 2026",    cadence:"Annual (July 1)" },
   hsBaseline: { src:"BLS CPS / NCES",                                  vintage:"2024: age 16–24 start; age 25–34 mid (NCES CPS)", released:"2024–25", cadence:"Annual" },
   sp500:      { src:"S&P 500 historical real return",                 vintage:"1928–2024 long-run avg.",       released:"—",           cadence:"Static (~7%/yr)" },
 };
@@ -10510,7 +10510,33 @@ const NEXT_EXPECTED_RELEASE = "2025-06-15"; // Scorecard earnings refresh histor
 const HS_GRAD_SALARY_START = 33000;  // BLS CPS 2024: HS-only workers age 16–24, full-time
 const HS_GRAD_SALARY_MID   = 44000;  // NCES/CPS 2024: HS completers age 25–34 (~yr 10 of work)
 const HS_GRAD_GROWTH       = 0.010;  // BLS ECI long-run real wage growth, production workers
-const FED_LOAN_RATE        = 0.0639;
+const FED_LOAN_RATE        = 0.0652;  // 2026–27 undergraduate Direct Loans (first disbursed 7/1/2026–6/30/2027)
+// Federal aid rules shown in "How you'd pay for it" and "Keeping your aid" (results page).
+// Sources: Direct Loan limits — studentaid.gov / university aid offices (GWU, Columbia, BU);
+// 2026–27 rates — 10-yr Treasury auction May 12, 2026 (+2.05 pts undergrad, +4.60 pts PLUS);
+// Parent PLUS caps for new borrowers from July 1, 2026 (OBBBA) — Harvard SFS, Kiplinger;
+// PLUS-denial extra loan — studentaid.gov "PLUS Loans: What to Do if You're Denied";
+// Pell 2026–27 max — studentaid.gov ("Don't Miss Out on Federal Pell Grants");
+// verification share — Consumer Reports (~18–30% of FAFSA filers);
+// private-loan co-signers — MeasureOne/Credible (~92–94% of undergraduate private loans).
+const FEDERAL_AID = {
+  // Dependent undergraduate Direct Loans (subsidized + unsubsidized), by year in school
+  directAnnual:      [5500, 6500, 7500, 7500],
+  directSubAnnual:   [3500, 4500, 5500, 5500],
+  directAggregate:   31000,
+  directSubAggregate: 23000,
+  // Parent PLUS (new borrowers from July 1, 2026)
+  plusAnnual:   20000,
+  plusLifetime: 65000,
+  plusRate:     0.0907,
+  plusFee:      0.04228,
+  // Extra unsubsidized loan for the student if the parent is denied PLUS (adverse credit)
+  plusDeniedExtra: [4000, 4000, 5000, 5000],
+  pellMax: 7395,              // 2026–27 maximum Pell Grant
+  pellLifetimeYears: 6,       // 600% Lifetime Eligibility Used
+  verificationShare: "about 1 in 5 to 1 in 3",
+  privateCosignedShare: 0.92,
+};
 const SP500_REAL_RETURN    = 0.07;
 // Long-run CPI inflation assumption, used only to convert fixed nominal loan payments into the
 // constant (real) dollars the rest of the model uses. Fed targets 2% PCE inflation; CPI has
@@ -10566,4 +10592,4 @@ window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
   MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH,
   SOME_COLLEGE_EARNINGS_RATIO, CC_TRANSFER_RATE, TRANSFER_BACHELOR_RATE, FALLBACK_GRAD_RATE,
-  SALARY_ANCHORS, LOAN_GRACE_YEARS };
+  SALARY_ANCHORS, LOAN_GRACE_YEARS, FEDERAL_AID };

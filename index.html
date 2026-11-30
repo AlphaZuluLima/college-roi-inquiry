@@ -261,6 +261,16 @@ i{font-style:italic}
 .rp-mounit{font-size:13px;font-weight:400;color:var(--ink-2);margin-left:1px}
 .rp-sub{font:400 11px/1 var(--mono);color:var(--ink-2)}
 .rp-foot{font:400 10px/1.4 var(--mono);color:var(--ink-3);border-top:1px solid var(--rule);padding-top:12px}
+.fp-table{display:flex;flex-direction:column;border-top:1px solid var(--rule)}
+.fp-row{display:grid;grid-template-columns:.5fr repeat(4,1fr);gap:12px;padding:8px 4px;border-bottom:1px solid var(--rule);font-size:14px;color:var(--ink);align-items:baseline}
+.fp-row span:not(:first-child){text-align:right}
+.fp-hd{font:600 10px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.fp-total{font-weight:600;border-bottom:0}
+.fp-gap{color:var(--neg);font-weight:600}
+.fp-alert{border-left:3px solid var(--neg);padding:10px 14px;font-size:14px;line-height:1.45;color:var(--ink);background:color-mix(in srgb,var(--neg) 6%,transparent)}
+.ac-list{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.45;color:var(--ink)}
+.ac-list a{color:var(--accent);white-space:nowrap}
+@media (max-width:640px){.fp-row{grid-template-columns:.4fr repeat(4,1fr);gap:6px;font-size:12px}.fp-hd{font-size:9px}}
 
 /* ─── Expandable chart ───────────────────────────────────────────────── */
 .chart-expand-wrap{position:relative;cursor:zoom-in}

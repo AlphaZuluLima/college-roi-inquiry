@@ -291,6 +291,97 @@ function RepaymentPanel({ result }) {
   );
 }
 
+// How the cost after grants and aid would actually be paid each year under federal loan limits
+// (calc.js fundingPlan). Flags any amount federal loans can't cover.
+function FundingPanel({ result }) {
+  const f = result?.funding;
+  if (!f || f.totalNeed <= 0) return null;
+  const F = D.FEDERAL_AID;
+  const n = f.years.length;
+  const avgGap = f.totalGap / n;
+  return (
+    <div className="rp-panel fp-panel">
+      <div className="rp-head">
+        <span className="rp-title">How you'd pay for it</span>
+        <span className="rp-note">Federal loan limits for a dependent student, 2026–27</span>
+      </div>
+      <div className="fp-table">
+        <div className="fp-row fp-hd">
+          <span>Year</span><span>Cost after grants &amp; aid</span><span>Student federal loans</span>
+          <span>Parent PLUS loans</span><span>Not covered by federal loans</span>
+        </div>
+        {f.years.map(y => (
+          <div key={y.year} className="fp-row">
+            <span>{y.year}</span>
+            <span className="mono">{fmt$Full(y.need)}</span>
+            <span className="mono">{fmt$Full(y.student)}</span>
+            <span className="mono">{y.plus > 0 ? fmt$Full(y.plus) : "—"}</span>
+            <span className={"mono" + (y.gap > 0 ? " fp-gap" : "")}>{y.gap > 0 ? fmt$Full(y.gap) : "—"}</span>
+          </div>
+        ))}
+        <div className="fp-row fp-total">
+          <span>Total</span>
+          <span className="mono">{fmt$Full(f.totalNeed)}</span>
+          <span className="mono">{fmt$Full(f.totalStudent)}</span>
+          <span className="mono">{f.totalPlus > 0 ? fmt$Full(f.totalPlus) : "—"}</span>
+          <span className={"mono" + (f.totalGap > 0 ? " fp-gap" : "")}>{f.totalGap > 0 ? fmt$Full(f.totalGap) : "—"}</span>
+        </div>
+      </div>
+      {f.totalGap > 0 && (
+        <div className="fp-alert">
+          <b>About {fmt$(avgGap)} a year isn't covered by federal loans.</b> That would need private
+          loans — about {Math.round(F.privateCosignedShare * 100)}% of undergraduate private loans have a
+          creditworthy co-signer, usually a parent — or savings and work. Federal loans for parents are
+          capped at {fmt$Full(F.plusAnnual)} a year and {fmt$Full(F.plusLifetime)} in total per student.
+        </div>
+      )}
+      <div className="rp-foot">
+        Student loans are capped at {F.directAnnual.map(v => fmt$Full(v)).join(" / ")} a year and {fmt$Full(F.directAggregate)} in
+        total.{f.totalPlus > 0 && <> Parent PLUS loans are the parent's debt ({fmtPct(F.plusRate, 2)} interest plus a {fmtPct(F.plusFee, 3)} fee) and
+        require a credit check; if a parent is turned down, the student can borrow up to {fmt$Full(F.plusDeniedExtra[0])} more a year
+        in years 1–2 and {fmt$Full(F.plusDeniedExtra[2])} in years 3+.</>}
+        {result.totalAotc > 0 && <> The AOTC tax credit ({fmt$(result.aotcAnnual)}/yr) arrives at tax time, not when the bill is due.</>}
+        {" "}The results above treat all of it as borrowed at the student loan rate; Parent PLUS and private loans cost more.
+      </div>
+    </div>
+  );
+}
+
+// What a student has to keep doing for the aid in these numbers to arrive every year. Shown for
+// families under $75k or whenever aid is part of the calculation.
+function AidChecklist({ result }) {
+  const r = result;
+  const lowIncome = r?.incomeBracket != null && r.incomeBracket <= 2;
+  if (!r || !(lowIncome || r.totalAid > 0)) return null;
+  const F = D.FEDERAL_AID;
+  const items = [
+    { t: "File the FAFSA every year.", d: "Aid is decided one year at a time — last year's award doesn't carry over. Check each school's deadline; state and school aid can run out.",
+      href: "https://studentaid.gov/", link: "StudentAid.gov" },
+    { t: "Answer verification requests quickly.", d: `Schools review ${F.verificationShare} FAFSA filers' paperwork (tax transcripts, W-2s, ID). No federal aid is paid until it's done.` },
+    { t: "Keep your grades and pace up.", d: "To keep federal aid you typically need a 2.0 GPA, to pass at least 67% of the credits you attempt, and to finish within 150% of your program's length. Falling short means a warning, then losing aid." },
+    { t: "Know the Pell Grant limits.", d: `Up to ${fmt$Full(F.pellMax)} a year (2026–27), for at most ${F.pellLifetimeYears} full-time years in a lifetime. Changing majors or taking extra time uses it up.`,
+      href: "https://studentaid.gov/articles/dont-miss-out-on-pell-grants/", link: "Pell Grants" },
+    { t: "Parent PLUS needs a credit check.", d: `If a parent is turned down, ask the aid office about the extra unsubsidized loan for the student (up to ${fmt$Full(F.plusDeniedExtra[0])}–${fmt$Full(F.plusDeniedExtra[2])} a year).`,
+      href: "https://studentaid.gov/articles/plus-loans-denied-adverse-credit/", link: "If PLUS is denied" },
+  ];
+  return (
+    <div className="rp-panel ac-panel">
+      <div className="rp-head">
+        <span className="rp-title">Keeping your aid — what you'll need to do</span>
+        <span className="rp-note">The aid in these numbers isn't automatic</span>
+      </div>
+      <ol className="ac-list">
+        {items.map(i => (
+          <li key={i.t}>
+            <b>{i.t}</b> {i.d}
+            {i.href && <> <a href={i.href} target="_blank" rel="noopener noreferrer">{i.link} ↗</a></>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function ResultsView({ result }) {
   if (!result) return null;
   const r = result;
@@ -300,6 +391,8 @@ function ResultsView({ result }) {
       <SchoolProgramMismatchFlag result={r} />
       <HeroRow result={r} />
       <RepaymentPanel result={r} />
+      <FundingPanel result={r} />
+      <AidChecklist result={r} />
       <GradSchoolFlag result={r} />
 
       <Section
