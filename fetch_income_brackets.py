@@ -10,15 +10,17 @@ Brackets: $0-30k, $30-48k, $48-75k, $75-110k, $110k+
 
 calc/UI derives: aid = sticker - net  (app.jsx aidForBracket; negative net → aid > sticker)
 
-Known slug-collision limitations (no impact on flagship schools in data.js):
-  • Penn State branch campuses ("Pennsylvania State University-Penn State X") all produce
-    the same 40-char slug; only the first-encountered campus survives in income.js.
-  • Same-name schools in different states (e.g., Lincoln University in MO and PA) are
-    disambiguated by first-seen-wins (state order in ALL_STATES); PA may lose to MO.
-  • Fix: switch key scheme to Scorecard numeric id + lookup table. Out of scope for now.
+Schools are matched by College Scorecard ID (UNITID), stored as `unitid` on each data.js entry
+by backfill_unitids.py, and the output is keyed by the data.js `id`. (It used to be keyed by a
+slug of the school's current Scorecard name, which lost data when a school was renamed and let
+same-slug campuses overwrite each other.) data.js schools without a unitid keep their previous
+values from the existing output file, as do schools
+whose latest Scorecard release has no data.
+This fixes the old slug collisions (Penn State branch campuses sharing one 40-char slug;
+same-name schools in different states).
 
 Usage:
-  python fetch_income_brackets.py --key YOUR_API_KEY [--states AL,...] [--out income.js]
+  python fetch_income_brackets.py --key YOUR_API_KEY [--data data.js] [--out income.js]
 """
 
 import argparse
@@ -28,6 +30,9 @@ import sys
 import time
 import urllib.request
 import urllib.parse
+from collections import defaultdict
+
+from scorecard_ids import fetch_by_ids, load_data_schools, read_js_object
 
 BASE_URL = "https://api.data.gov/ed/collegescorecard/v1/schools"
 
@@ -150,20 +155,35 @@ def write_income_js(all_income, out_path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--key",    required=True)
-    parser.add_argument("--states", default=None)
-    parser.add_argument("--out",    default="income.js")
+    parser.add_argument("--key",  required=True)
+    parser.add_argument("--data", default="data.js")
+    parser.add_argument("--out",  default="income.js")
     args = parser.parse_args()
 
-    states = [s.strip().upper() for s in args.states.split(",")] if args.states else ALL_STATES
+    schools = load_data_schools(args.data)
+    by_unitid = defaultdict(list)
+    for s in schools:
+        if s["unitid"]:
+            by_unitid[s["unitid"]].append(s["id"])
+    print(f"{len(schools)} data.js schools, {len(by_unitid)} with a Scorecard ID", file=sys.stderr)
+
     all_income = {}
+    for r in fetch_by_ids(args.key, by_unitid, FIELDS):
+        _, nets = extract(r)
+        if nets:
+            for data_id in by_unitid.get(r.get("id"), []):
+                all_income[data_id] = nets
 
-    for i, state in enumerate(states):
-        print(f"[{i+1}/{len(states)}] {state}…", file=sys.stderr)
-        for sid, nets in fetch_state(args.key, state).items():
-            if sid not in all_income:
-                all_income[sid] = nets
-
+    previous = read_js_object(args.out, "ROI_INCOME") or {}
+    kept = 0
+    # Keep previous values for schools without a Scorecard ID, and for schools whose latest
+    # Scorecard release has no data (suppressed or not yet reported) — an earlier release's
+    # figures for the same school beat falling back to generic estimates.
+    for s in schools:
+        if s["id"] not in all_income and s["id"] in previous:
+            all_income[s["id"]] = previous[s["id"]]
+            kept += 1
+    print(f"{len(all_income) - kept} schools refreshed by ID; {kept} kept previous values (no ID, or no data in the latest release)", file=sys.stderr)
     write_income_js(all_income, args.out)
 
 

@@ -5,8 +5,15 @@ fetch_program_earnings.py — Fetch field-of-study earnings from College Scoreca
 Queries the same /v1/schools endpoint using latest.programs.cip_4_digit fields,
 maps CIP 4-digit codes to our program IDs, and writes earnings.js.
 
+Schools are matched by College Scorecard ID (UNITID), stored as `unitid` on each data.js entry
+by backfill_unitids.py, and the output is keyed by the data.js `id`. (It used to be keyed by a
+slug of the school's current Scorecard name, which lost data when a school was renamed and let
+same-slug campuses overwrite each other.) data.js schools without a unitid keep their previous
+values from the existing output file, as do schools
+whose latest Scorecard release has no data.
+
 Usage:
-  python fetch_program_earnings.py --key YOUR_API_KEY [--states AL,AK,...] [--out earnings.js]
+  python fetch_program_earnings.py --key YOUR_API_KEY [--data data.js] [--out earnings.js]
 """
 
 import argparse
@@ -16,6 +23,9 @@ import sys
 import time
 import urllib.request
 import urllib.parse
+from collections import defaultdict
+
+from scorecard_ids import fetch_by_ids, load_data_schools, read_js_object
 
 BASE_URL = "https://api.data.gov/ed/collegescorecard/v1/schools"
 
@@ -271,29 +281,35 @@ def write_earnings_js(all_earnings, out_path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--key",    required=True)
-    parser.add_argument("--states", default=None, help="Comma-separated states (default: all)")
-    parser.add_argument("--out",    default="earnings.js")
+    parser.add_argument("--key",  required=True)
+    parser.add_argument("--data", default="data.js")
+    parser.add_argument("--out",  default="earnings.js")
     args = parser.parse_args()
 
-    states = args.states.split(",") if args.states else ALL_STATES
-    states = [s.strip().upper() for s in states]
+    schools = load_data_schools(args.data)
+    by_unitid = defaultdict(list)
+    for s in schools:
+        if s["unitid"]:
+            by_unitid[s["unitid"]].append(s["id"])
+    print(f"{len(schools)} data.js schools, {len(by_unitid)} with a Scorecard ID", file=sys.stderr)
 
     all_earnings = {}
-    for i, state in enumerate(states):
-        print(f"[{i+1}/{len(states)}] Fetching {state}…", file=sys.stderr)
-        state_earnings = fetch_state(args.key, state)
-        merged = 0
-        for school_id, progs in state_earnings.items():
-            if school_id in all_earnings:
-                for pid, v in progs.items():
-                    all_earnings[school_id][pid] = combine(all_earnings[school_id].get(pid), v)
-                merged += 1
-            else:
-                all_earnings[school_id] = progs
-        new = len(state_earnings) - merged
-        print(f"  → {new} new schools, {merged} merged, running total: {len(all_earnings)}", file=sys.stderr)
+    for r in fetch_by_ids(args.key, by_unitid, FIELDS):
+        _, earnings = extract_school_earnings(r)
+        if earnings:
+            for data_id in by_unitid.get(r.get("id"), []):
+                all_earnings[data_id] = earnings
 
+    previous = read_js_object(args.out, "ROI_EARNINGS") or {}
+    kept = 0
+    # Keep previous values for schools without a Scorecard ID, and for schools whose latest
+    # Scorecard release has no data (suppressed or not yet reported) — an earlier release's
+    # figures for the same school beat falling back to generic estimates.
+    for s in schools:
+        if s["id"] not in all_earnings and s["id"] in previous:
+            all_earnings[s["id"]] = previous[s["id"]]
+            kept += 1
+    print(f"{len(all_earnings) - kept} schools refreshed by ID; {kept} kept previous values (no ID, or no data in the latest release)", file=sys.stderr)
     write_earnings_js(all_earnings, args.out)
 
 
