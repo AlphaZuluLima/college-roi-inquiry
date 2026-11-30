@@ -10495,17 +10495,20 @@ const SCHOOL_MULT = {
 // External assumptions — source metadata for tooltips
 const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
-  netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"2022–23 academic year (latest.cost.net_price.*; Title IV recipients only)", released:"Fall 2024", cadence:"Annual (fall release)" },
+  netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"Scorecard 2025 data year (latest.cost.net_price.*; Title IV recipients only). Grant aid = Scorecard cost of attendance − net price", released:"Fetched Nov 2026", cadence:"Annual (fall release)" },
   completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
-  salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"2024", cadence:"Annual" },
+  salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"Field-of-study earnings fetched Nov 2026", cadence:"Annual" },
   loanRate:   { src:"Federal Student Aid",                            vintage:"2026–27 award year",            released:"May 2026",    cadence:"Annual (July 1)" },
   hsBaseline: { src:"BLS CPS / NCES",                                  vintage:"2024: age 16–24 start; age 25–34 mid (NCES CPS)", released:"2024–25", cadence:"Annual" },
   sp500:      { src:"S&P 500 historical real return",                 vintage:"1928–2024 long-run avg.",       released:"—",           cadence:"Static (~7%/yr)" },
 };
 
+// SNAPSHOT_DATE / the freshness badge describe the bundled tuition and cost data (data.js), which
+// is still the Jan 2025 snapshot. earnings.js and income.js were refreshed separately (Nov 2026;
+// see SOURCES.salary / SOURCES.netPrice).
 const SNAPSHOT_DATE = "2025-01-15";
-const NEXT_EXPECTED_RELEASE = "2025-06-15"; // Scorecard earnings refresh historically in June; COA data in fall
+const NEXT_EXPECTED_RELEASE = "2027-06-15"; // Scorecard earnings refresh historically in June; COA data in fall
 
 const HS_GRAD_SALARY_START = 33000;  // BLS CPS 2024: HS-only workers age 16–24, full-time
 const HS_GRAD_SALARY_MID   = 44000;  // NCES/CPS 2024: HS completers age 25–34 (~yr 10 of work)

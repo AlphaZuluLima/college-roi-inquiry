@@ -2,11 +2,15 @@
 const { useState, useMemo, useEffect, useRef, useId } = React;
 const D = window.ROI_DATA;
 
-// Aid for a given income bracket index (0-4), falling back to avg_aid when no data.
-// net_price is the Scorecard average net price (COA minus grants) for Title IV recipients.
-// Negative values are legitimate — they mean grants exceeded COA (student receives a cash
-// credit above charges). Formula: aid = sticker - net_price, which correctly handles negatives.
-// Downstream annualCost() clamps net cost to max(0, gross - aid), so no further guard needed here.
+// Grant aid for a given income bracket index (0-4), falling back to avg_aid when no data.
+// income.js holds Scorecard's average net price per bracket for Title IV recipients plus the
+// school's Scorecard cost of attendance (6th value). Net price is defined against that cost
+// (net price = cost of attendance − average grants; NCES/IPEDS), so grants = coa − net price.
+// It must not be subtracted from the app's own sticker price, which leaves out the personal and
+// transport costs in Scorecard's cost and may assume a different living arrangement.
+// Negative net prices are legitimate (grants exceeded the cost) and give grants above coa.
+// Older entries without a coa fall back to the sticker price. Grants can't be negative.
+// Downstream annualCost() clamps net cost to max(0, gross - aid).
 window.aidForBracket = function(school, bracketIdx) {
   if (bracketIdx == null) return school.avg_aid;
   const nets = (window.ROI_INCOME || {})[school.id];
@@ -21,11 +25,9 @@ window.aidForBracket = function(school, bracketIdx) {
     // conservative default specifically for bracket 4.
     return bracketIdx === 4 ? 0 : school.avg_aid;
   }
-  const sticker =
-    Number(school.tuition_in  || 0) +
-    Number(school.room_board  || 0) +
-    Number(school.books       || 0);
-  return sticker - net;
+  const coa = Number(nets[5]) > 0 ? Number(nets[5])
+    : Number(school.tuition_in || 0) + Number(school.room_board || 0) + Number(school.books || 0);
+  return Math.max(0, coa - net);
 };
 
 const INCOME_BRACKETS = [

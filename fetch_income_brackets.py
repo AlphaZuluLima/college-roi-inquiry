@@ -2,13 +2,18 @@
 """
 fetch_income_brackets.py — Fetch net price by income bracket from College Scorecard.
 
-Outputs income.js: window.ROI_INCOME = { schoolSlug: [net0,net1,net2,net3,net4], ... }
-Each value is the Scorecard average net price (COA minus grants) for Title IV aid recipients
-in that income bracket, or null if suppressed (n < 30 students). Negative values are
-legitimate — they mean grants exceeded COA (student receives a cash credit above charges).
-Brackets: $0-30k, $30-48k, $48-75k, $75-110k, $110k+
+Outputs income.js: window.ROI_INCOME = { id: [net0,net1,net2,net3,net4,coa], ... }
+net0..net4 are the Scorecard average net price for Title IV aid recipients in each income
+bracket ($0-30k, $30-48k, $48-75k, $75-110k, $110k+), or null if suppressed. coa is the school's
+Scorecard average cost of attendance (COSTT4_A, or COSTT4_P for program-year schools) — the cost
+that net price is measured against: net price = cost of attendance − average grant aid (IPEDS;
+NCES Digest table 331.30). Negative net prices are legitimate (grants exceeded the cost).
 
-calc/UI derives: aid = sticker - net  (app.jsx aidForBracket; negative net → aid > sticker)
+The app derives grant aid = coa − net (app.jsx aidForBracket). It must not subtract net price
+from the app's own sticker price: that total leaves out the personal/transport costs in COA and
+assumes a living arrangement COA may not (community colleges are often costed as living with
+family), which mis-stated aid by −$6.8k to +$4.2k a year (10th–90th percentile, Nov 2026).
+Older 5-value entries (no coa) fall back to the sticker price.
 
 Schools are matched by College Scorecard ID (UNITID), stored as `unitid` on each data.js entry
 by backfill_unitids.py, and the output is keyed by the data.js `id`. (It used to be keyed by a
@@ -24,25 +29,10 @@ Usage:
 """
 
 import argparse
-import json
-import re
 import sys
-import time
-import urllib.request
-import urllib.parse
 from collections import defaultdict
 
 from scorecard_ids import fetch_by_ids, load_data_schools, read_js_object
-
-BASE_URL = "https://api.data.gov/ed/collegescorecard/v1/schools"
-
-ALL_STATES = [
-    "AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN",
-    "IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH",
-    "NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT",
-    "VT","VA","WA","WV","WI","WY",
-    "PR",  # Puerto Rico — 60+ Scorecard institutions; omitted in original script
-]
 
 # NOTE: the top bracket label is "110001-plus" (with a hyphen), not "110001plus".
 # The original script had a typo here that silently returned null for every school
@@ -53,94 +43,32 @@ FIELDS = ",".join([
     "id",
     "school.name",
     "school.state",
+    "latest.cost.attendance.academic_year",
+    "latest.cost.attendance.program_year",
 ] + [f"latest.cost.net_price.public.by_income_level.{b}" for b in BRACKETS]
   + [f"latest.cost.net_price.private.by_income_level.{b}" for b in BRACKETS])
 
 
-def slugify(name):
-    s = name.lower()
-    s = re.sub(r"[^a-z0-9]+", "-", s)
-    return s.strip("-")[:40]
-
-
-def fetch_page(key, state, page):
-    params = {
-        "school.state": state,
-        "school.operating": 1,
-        "fields": FIELDS,
-        "per_page": 100,
-        "page": page,
-        "api_key": key,
-    }
-    url = BASE_URL + "?" + urllib.parse.urlencode(params)
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(url, timeout=30) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")[:300]
-            if e.code == 429:
-                print("  Rate limited, waiting 5s…", file=sys.stderr)
-                time.sleep(5)
-                continue
-            print(f"HTTP {e.code} for {state} page {page}: {body}", file=sys.stderr)
-            return None
-        except Exception as e:
-            print(f"Error {state} page {page}: {e}", file=sys.stderr)
-            if attempt < 2:
-                time.sleep(2)
-            else:
-                return None
-    return None
-
-
 def extract(r):
-    name = r.get("school.name") or ""
-    if not name:
-        return None, None
-
-    school_id = slugify(name)
+    """[net0..net4, coa] for one Scorecard row, or None when no bracket has a net price."""
     nets = []
     for b in BRACKETS:
         pub  = r.get(f"latest.cost.net_price.public.by_income_level.{b}")
         priv = r.get(f"latest.cost.net_price.private.by_income_level.{b}")
         val  = pub if pub is not None else priv
         nets.append(round(val) if val is not None else None)
-
     if all(v is None for v in nets):
-        return school_id, None
-
-    return school_id, nets
-
-
-def fetch_state(key, state):
-    result = {}
-    page = 0
-    while True:
-        data = fetch_page(key, state, page)
-        if not data:
-            break
-        rows = data.get("results", [])
-        if not rows:
-            break
-        for r in rows:
-            sid, nets = extract(r)
-            if sid and nets:
-                result[sid] = nets
-        total = data.get("metadata", {}).get("total", 0)
-        if min((page + 1) * 100, total) >= total:
-            break
-        page += 1
-        time.sleep(0.1)
-    return result
+        return None
+    coa = r.get("latest.cost.attendance.academic_year") or r.get("latest.cost.attendance.program_year")
+    return nets + [round(coa) if coa else None]
 
 
 def write_income_js(all_income, out_path):
     lines = [
         "// income.js — Net price by income bracket from College Scorecard.",
         "// Auto-generated by fetch_income_brackets.py — do not edit by hand.",
-        "// Brackets: [$0-30k, $30-48k, $48-75k, $75-110k, $110k+] (null = no data).",
-        "// UI derives aid = max(0, sticker - net_price[bracketIdx]).",
+        "// [net price $0-30k, $30-48k, $48-75k, $75-110k, $110k+, cost of attendance] (null = no data).",
+        "// UI derives grant aid = cost of attendance - net price (see fetch_income_brackets.py).",
         "window.ROI_INCOME = {",
     ]
     for sid in sorted(all_income):
@@ -148,7 +76,7 @@ def write_income_js(all_income, out_path):
         vals = ",".join("null" if v is None else str(v) for v in nets)
         lines.append(f'  "{sid}":[{vals}],')
     lines.append("};")
-    with open(out_path, "w", encoding="utf-8") as f:
+    with open(out_path, "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(lines) + "\n")
     print(f"Wrote {out_path} ({len(all_income)} schools)")
 
@@ -169,7 +97,7 @@ def main():
 
     all_income = {}
     for r in fetch_by_ids(args.key, by_unitid, FIELDS):
-        _, nets = extract(r)
+        nets = extract(r)
         if nets:
             for data_id in by_unitid.get(r.get("id"), []):
                 all_income[data_id] = nets
