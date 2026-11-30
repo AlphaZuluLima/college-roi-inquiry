@@ -11,20 +11,21 @@ const D = window.ROI_DATA;
 // Negative net prices are legitimate (grants exceeded the cost) and give grants above coa.
 // Older entries without a coa fall back to the sticker price. Grants can't be negative.
 // Downstream annualCost() clamps net cost to max(0, gross - aid).
+//
+// $110k+ (bracket 4): Scorecard's figure averages only the minority of $110k+ students who got
+// federal aid, so it overstates what a typical $110k+ family gets. aid110.js (IPEDS, see
+// fetch_ipeds_aid110.py) averages over all of them, including those who got no federal aid, and
+// is used first. Without it: the Scorecard figure, or $0 when Scorecard has none either.
 window.aidForBracket = function(school, bracketIdx) {
   if (bracketIdx == null) return school.avg_aid;
+  if (bracketIdx === 4) {
+    const all110 = (window.ROI_AID110 || {})[school.id];
+    if (all110 != null) return Math.max(0, all110);
+  }
   const nets = (window.ROI_INCOME || {})[school.id];
   if (!nets) return school.avg_aid;
   const net = nets[bracketIdx];
-  if (net == null) {
-    // Bracket 4 ($110k+): Scorecard historically had no data at this level.
-    // A field-name bug (110001plus vs 110001-plus) caused all bracket-4 to be null
-    // in the current income.js generation; after re-running the script the null check
-    // here still correctly falls through to school.avg_aid for schools with no data.
-    // Families above $110k rarely qualify for need-based aid, so $0 is a reasonable
-    // conservative default specifically for bracket 4.
-    return bracketIdx === 4 ? 0 : school.avg_aid;
-  }
+  if (net == null) return bracketIdx === 4 ? 0 : school.avg_aid;
   const coa = Number(nets[5]) > 0 ? Number(nets[5])
     : Number(school.tuition_in || 0) + Number(school.room_board || 0) + Number(school.books || 0);
   return Math.max(0, coa - net);
@@ -308,7 +309,7 @@ function InputsPanel({ inputs, setInput, customSchools, customPrograms, addCusto
                       prefix="$" step={100} sublabel="personal expenses / yr" />
           )}
         </Field>
-        <Field label="Family income">
+        <Field label={<span>Family income <Info source={D.SOURCES.netPrice} detail="Sets the aid to this school's average grants for families at this income (College Scorecard). Scorecard only averages students who received federal aid; above $110k most families don't, so the $110k+ figure instead averages all of the school's first-time students from $110k+ families, counting those with no federal aid (IPEDS 2022–23)." /></span>}>
           <IncomeSel value={incomeBracket} onChange={onIncomeBracketChange} />
         </Field>
         <Field label="Annual aid / scholarships">

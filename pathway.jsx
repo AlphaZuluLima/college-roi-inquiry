@@ -155,7 +155,7 @@ function PathwayPanel({
       </div>
 
       <div className="ipt-grid pwy-finance-inputs">
-        <Field label="Family income">
+        <Field label={<span>Family income <Info source={D.SOURCES.netPrice} detail="Sets the aid to this school's average grants for families at this income (College Scorecard). Scorecard only averages students who received federal aid; above $110k most families don't, so the $110k+ figure instead averages all of the school's first-time students from $110k+ families, counting those with no federal aid (IPEDS 2022–23)." /></span>}>
           <IncomeSel value={incomeBracket} onChange={onIncomeBracketChange} />
         </Field>
         <Field label={<span>Loan term <Info source={D.SOURCES.loanRate} detail="Federal loans made from July 2026 are repaid on the Tiered Standard plan: the term is set by the balance entering repayment (under $25k: 10 yrs; $25–50k: 15; $50–100k: 20; $100k+: 25). Auto uses that term. A shorter term means paying faster; a longer one than your tier isn't offered, so it's capped." /></span>}>

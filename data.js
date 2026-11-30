@@ -10495,7 +10495,7 @@ const SCHOOL_MULT = {
 // External assumptions — source metadata for tooltips
 const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
-  netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"Scorecard 2025 data year (latest.cost.net_price.*; Title IV recipients only). Grant aid = Scorecard cost of attendance − net price", released:"Fetched Nov 2026", cadence:"Annual (fall release)" },
+  netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"Scorecard 2025 data year (latest.cost.net_price.*; Title IV recipients only). Grant aid = Scorecard cost of attendance − net price; $110k+: IPEDS SFA 2022–23 grants averaged over all first-time students from $110k+ families, incl. those with no federal aid (fetch_ipeds_aid110.py)", released:"Fetched Nov 2026", cadence:"Annual (fall release)" },
   completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"Field-of-study earnings fetched Nov 2026", cadence:"Annual" },

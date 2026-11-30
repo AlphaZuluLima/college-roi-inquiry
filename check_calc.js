@@ -421,4 +421,18 @@ for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with
     `HS living by year: ${hs.map(v => "$" + Math.round(v)).join(", ")}`);
 }
 
+// $110k+ aid (aid110.js, IPEDS): averaged over all $110k+ first-time students, not just those
+// with federal aid, so it's below Scorecard's federal-aid-only figure where few $110k+ get aid.
+{
+  const ctx2 = { window: {} }; ctx2.window.window = ctx2.window; vm.createContext(ctx2);
+  for (const f of ["income.js", "aid110.js"])
+    vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace(/^const |^let /gm, "var "), ctx2);
+  const A = ctx2.window.ROI_AID110, INC = ctx2.window.ROI_INCOME, vals = Object.values(A);
+  const uva = "university-of-virginia-main-campus", sc = INC[uva][5] - INC[uva][4];
+  check("$110k+ aid: one finite, non-negative value per school", vals.length > 2500 && vals.every(v => Number.isFinite(v) && v >= 0),
+    `${vals.length} schools`);
+  check("$110k+ aid at UVA: IPEDS all-student average below Scorecard's federal-aid-only figure",
+    A[uva] > 0 && A[uva] < sc, `$${A[uva]} vs Scorecard $${sc}`);
+}
+
 process.exit(results.every(Boolean) ? 0 : 1);
