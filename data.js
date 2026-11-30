@@ -10540,6 +10540,18 @@ const EMPLOY_RATE = { hs: 0.958, someCollege: 0.962, associate: 0.972, bachelor:
 //     community-college starters transfer to a four-year school; 48% of those earn a bachelor's
 //     within six years of CC entry (16% of all starters).
 //   • FALLBACK_GRAD_RATE matches the fallback fetch_all_states.py uses when Scorecard has no rate.
+// Where each earnings figure sits on a career, as model year indices (index k = the k-th year
+// after leaving school; for the HS path, k years after age 18). A figure measured "N years after
+// completion" covers the Nth calendar year after a ~May graduation, ≈ index N − 0.5.
+//   • program.salary_start "1 yr after grad" → 0.5;  program.salary_mid "~10 yr after" → 9.5
+//   • Scorecard sal2yr — "median earnings of graduates working and not enrolled 2 years after
+//     completing" (Scorecard data dictionary) → 1.5
+//   • HS_GRAD_SALARY_START — full-time HS-only workers aged 16–24; most are 19–24, median ≈ 21
+//     → index 3;  HS_GRAD_SALARY_MID — ages 25–34, midpoint 29.5 → index 11.5
+const SALARY_ANCHORS = { programStart: 0.5, programMid: 9.5, scorecard2yr: 1.5, hsStart: 3, hsMid: 11.5 };
+// Loans: unsubsidized Direct Loan interest accrues from disbursement through school and the
+// 6-month grace period before repayment starts (studentaid.gov; FSA plain-language disclosure).
+const LOAN_GRACE_YEARS = 0.5;
 const SOME_COLLEGE_EARNINGS_RATIO = 1020 / 930;
 const CC_TRANSFER_RATE        = 0.33;
 const TRANSFER_BACHELOR_RATE  = 0.48;
@@ -10553,4 +10565,5 @@ window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   HS_GRAD_SALARY_START, HS_GRAD_SALARY_MID, HS_GRAD_GROWTH,
   FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
   MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH,
-  SOME_COLLEGE_EARNINGS_RATIO, CC_TRANSFER_RATE, TRANSFER_BACHELOR_RATE, FALLBACK_GRAD_RATE };
+  SOME_COLLEGE_EARNINGS_RATIO, CC_TRANSFER_RATE, TRANSFER_BACHELOR_RATE, FALLBACK_GRAD_RATE,
+  SALARY_ANCHORS, LOAN_GRACE_YEARS };

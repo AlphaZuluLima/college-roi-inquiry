@@ -87,6 +87,10 @@
 
   // ── Shared model pieces (used by both computeROI and compute2plus2) ────────────────────────
 
+  // Optimistic/pessimistic outlook for the person's earnings. Applied to every earnings path
+  // (degree, HS-only, some college): someone who out-earns peers with a degree would likely
+  // out-earn them without one too — ability raises earnings on both paths (Card 1999, Handbook
+  // of Labor Economics ch. 30, finds the ability component of measured returns small, ~10%).
   function scenarioMultiplier(scenario) {
     return scenario === "optimistic" ? 1.12
          : scenario === "pessimistic" ? 0.85
@@ -135,16 +139,43 @@
   // premium, so the multiplier is not applied again) and grow it by the program's own
   // mid/start ratio, so the career trajectory has the same shape as the no-Scorecard path —
   // better data shifts the salary level without flattening the curve.
+  //
+  // Each source is measured at a different point in a career (D.SALARY_ANCHORS), so the curve is
+  // placed through the points where the data was actually measured and then read off at work
+  // year 0 (salStart) and work year 10 (salMid):
+  //   • program data: salary_start at index 0.5, salary_mid at 9.5
+  //   • Scorecard: sal2yr at index 1.5, growing at the program's own early-career rate
   function salaryProfile(school, program, scenarioMult) {
+    const A = D.SALARY_ANCHORS;
     const sal = projectedSalary(school, program, { scenarioMult });
-    const sal2yr = (window.ROI_EARNINGS || {})[school.id]?.[program.id]?.sal2yr;
-    if (!sal2yr) return { salStart: sal.start, salMid: sal.mid, mult: sal.mult, fromScorecard: false };
     const start = Number(program.salary_start), mid = Number(program.salary_mid);
-    const ratio = start > 0 && mid > 0
-      ? mid / start
-      : Math.pow(1 + (Number(program.growth) || 0), 10);
-    const salStart = sal2yr * scenarioMult;
-    return { salStart, salMid: salStart * ratio, mult: sal.mult, fromScorecard: true };
+    // Program's early-career growth per year, between its two measured points.
+    const g = start > 0 && mid > 0
+      ? Math.pow(mid / start, 1 / (A.programMid - A.programStart))
+      : 1 + (Number(program.growth) || 0);
+    const sal2yr = (window.ROI_EARNINGS || {})[school.id]?.[program.id]?.sal2yr;
+    const [v, t] = sal2yr ? [sal2yr * scenarioMult, A.scorecard2yr] : [sal.start, A.programStart];
+    const salStart = v / Math.pow(g, t);
+    return { salStart, salMid: v * Math.pow(g, 10 - t), mult: sal.mult, fromScorecard: !!sal2yr };
+  }
+
+  // HS-only salary curve, placed through its two measured points (D.SALARY_ANCHORS) and read off
+  // at age 18 (index 0) and index 10, the inputs salaryAtYear expects.
+  function hsCurve() {
+    const A = D.SALARY_ANCHORS;
+    const g = Math.pow(D.HS_GRAD_SALARY_MID / D.HS_GRAD_SALARY_START, 1 / (A.hsMid - A.hsStart));
+    return { start: D.HS_GRAD_SALARY_START / Math.pow(g, A.hsStart), mid: D.HS_GRAD_SALARY_START * Math.pow(g, 10 - A.hsStart) };
+  }
+
+  // Loan balance when repayment starts, in today's dollars. Each school year's cost is disbursed
+  // at the start of that year and accrues interest (unsubsidized Direct Loans) through school and
+  // the grace period. Real terms: nominal balance ÷ inflation since today, i.e. each cost grows at
+  // (1 + loanRate) / (1 + INFLATION). Payments are then deflated from the start of repayment
+  // (pathFlows), which together give the loan's cost in today's dollars.
+  function balanceAtRepayment(costsByYear, loanRate) {
+    const L = costsByYear.length;
+    const g = (1 + loanRate) / (1 + D.INFLATION);
+    return costsByYear.reduce((a, c, y) => a + Math.max(0, c) * Math.pow(g, L - y + D.LOAN_GRACE_YEARS), 0);
   }
 
   // Expected share of each year employed, from BLS unemployment rates by education level — the
@@ -239,7 +270,7 @@
   //   • `forgone` = the HS wages (net of those living costs) given up in each school year; it is
   //     part of the degree's full cost for the verdict.
   // incomeAt(y, workYear): earnings in calendar year y (age 18 + y); workYear = years since leaving.
-  function pathFlows({ schoolYears, incomeAt, loan, hsLivingCost }) {
+  function pathFlows({ schoolYears, incomeAt, loan, hsLivingCost, earnMult = 1 }) {
     const realPayment = (workYear) => loan.fixedNominal
       ? (loan.monthlyPay * 12) / Math.pow(1 + D.INFLATION, workYear + 0.5)
       : loan.monthlyPay * 12;
@@ -248,7 +279,7 @@
 
     const flows = [];
     for (let y = 0; y < HORIZON_YEARS; y++) {
-      const hsIncome  = hsAnnual(y);
+      const hsIncome  = hsAnnual(y, earnMult);
       const inSchool  = y < schoolYears;
       const hsExpense = inSchool ? (hsLivingCost(y) || 0) : 0;
       let degreeIncome = 0, degreeExpense = 0;
@@ -328,10 +359,11 @@
     //   marginal — gain > 0 but less than the cost ("works out, but barely")
     //   negative — NPV ≤ 0
     // Calibrated on every school × offered program in the dataset (in-state, out-of-state, and
-    // $48–75k aid; 3% discount; capped career growth; default completion risk): 4-year median
-    // ≈ 2.4× (42% strong). By median: music and fine arts negative; psychology, social work,
-    // English, sociology and biology marginal; liberal arts, history, education moderate;
-    // STEM, business, nursing and the trades strong.
+    // $48–75k aid; 3% discount; capped career growth; default completion risk; anchored salary
+    // curves; in-school loan interest): 4-year median ≈ 2.7× (46% strong). By median: music and
+    // fine arts ~0 (negative/marginal); psychology, social work, English, sociology and biology
+    // marginal; history, education, liberal arts, poli-sci moderate; STEM, business, nursing and
+    // the trades strong.
     const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
     if (npv <= 0) verdict = "negative";
@@ -349,8 +381,11 @@
 
   // HS-only earnings by calendar year, with the same kind of employment discount as the degree
   // path (see employmentRate).
-  function hsAnnual(y) {
-    return salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, y) * D.EMPLOY_RATE.hs;
+  // `mult` is the scenario multiplier: an optimistic/pessimistic outlook describes the person,
+  // so it scales earnings on every path, not just the degree (see scenarioMultiplier).
+  function hsAnnual(y, mult = 1) {
+    const c = hsCurve();
+    return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y) * D.EMPLOY_RATE.hs * mult;
   }
 
   // ── Completion risk ────────────────────────────────────────────────────────────────────────
@@ -358,9 +393,10 @@
   // of leaving without a degree. A student who leaves repays what they borrowed for the years
   // attended and earns "some college, no degree" pay: the HS earnings path (by age) scaled by
   // BLS's some-college/HS earnings ratio, with the some-college employment rate.
-  function someCollegeIncome(y) {
-    return salaryAtYear(D.HS_GRAD_SALARY_START, D.HS_GRAD_SALARY_MID, D.HS_GRAD_GROWTH, y)
-      * D.SOME_COLLEGE_EARNINGS_RATIO * D.EMPLOY_RATE.someCollege;
+  function someCollegeIncome(y, mult = 1) {
+    const c = hsCurve();
+    return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y)
+      * D.SOME_COLLEGE_EARNINGS_RATIO * D.EMPLOY_RATE.someCollege * mult;
   }
 
   // Default chance of finishing at one school: its College Scorecard completion rate (within
@@ -427,7 +463,10 @@
     const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
 
     const pslf = !!opts.pslf;
-    const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
+    // Year-by-year borrowing (net of AOTC in the first AOTC_MAX_YEARS years), accruing interest.
+    const costsFor = (years) => Array.from({ length: years }, (_, y) => yearly.net - (y < AOTC_MAX_YEARS ? aotcAnnual : 0));
+    const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
+    const loan = loanPlan(balance, loanRate, loanTerm, salStart, pslf);
     const discount = opts.discountRate ?? 0.03;
     const hsLivingCost = () => yearly.roomBoard;
 
@@ -440,11 +479,10 @@
     const earlyShare = finishChanceDefault < 1 && Number.isFinite(retention)
       ? clamp((1 - retention) / (1 - finishChanceDefault), 0, 1) : 1;
     const leaver = (years) => {
-      const cost = Math.max(0, yearly.net * years - aotcAnnual * Math.min(years, AOTC_MAX_YEARS));
-      const l = loanPlan(cost, loanRate, loanTerm, someCollegeIncome(years), pslf);
-      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y), loan: l, hsLivingCost }) };
+      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm, someCollegeIncome(years, scenarioMult), pslf);
+      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
-    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost }) };
+    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
     const leavers = [
       { p: (1 - finishChance) * earlyShare,       ...leaver(1) },
       { p: (1 - finishChance) * (1 - earlyShare), ...leaver(Math.max(1, Math.round(yearsCount / 2))) },
@@ -459,7 +497,9 @@
       school, program,
       yearly, yearsCount,
       totalSticker, totalAid, netCost,
-      principal, monthlyPay: loan.monthlyPay, totalInterest: loan.totalInterest, totalAllIn: loan.totalAllIn,
+      // principal = amount borrowed; totalInterest includes interest accrued in school + grace.
+      principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
+      balanceAtRepayment: balance,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
@@ -510,15 +550,18 @@
     const empRate = employmentRate(program);
     const expectedAnnual = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr) * empRate;
 
-    const loan = loanPlan(principal, loanRate, loanTerm, salStart, pslf);
+    const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
+    const costsFor = (years) => Array.from({ length: years }, (_, y) => yearNet(y));
+    const balance = balanceAtRepayment(costsFor(yearsCount), loanRate);
+    const loan = loanPlan(balance, loanRate, loanTerm, salStart, pslf);
 
     // Direct 4-year at transfer school for comparison (same residency/living/aid/AOTC/PSLF as univ phase)
     const directAotc          = Math.min(univYearly.net, aotcForYear(opts.incomeBracket, univYearly)) * 4;
     const directNetCost       = univYearly.net * 4 - directAotc;
     const directPrincipal     = directNetCost;
-    const directLoan          = loanPlan(directPrincipal, loanRate, loanTerm, salStart, pslf);
+    const directLoan          = loanPlan(balanceAtRepayment(Array(4).fill(univYearly.net - directAotc / 4), loanRate), loanRate, loanTerm, salStart, pslf);
     const directMonthlyPay    = directLoan.monthlyPay;
-    const directTotalInterest = directLoan.totalInterest;
+    const directTotalInterest = Math.max(0, directLoan.totalAllIn - directPrincipal);
     const directTotalAllIn    = directLoan.totalAllIn;
     const savings = directNetCost - principal;
 
@@ -538,14 +581,11 @@
     const ccRetention = Number(cc.retention);
     const earlyShare = Number.isFinite(ccRetention) ? clamp((1 - ccRetention) / (1 - pT), 0, 1) : 1;
     const scale = finishChanceDefault < 1 ? (1 - finishChance) / (1 - finishChanceDefault) : 0;
-    const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
     const leaver = (years) => {
-      let cost = 0;
-      for (let y = 0; y < years; y++) cost += yearNet(y);
-      const l = loanPlan(Math.max(0, cost), loanRate, loanTerm, someCollegeIncome(years), pslf);
-      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y), loan: l, hsLivingCost }) };
+      const l = loanPlan(balanceAtRepayment(costsFor(years), loanRate), loanRate, loanTerm, someCollegeIncome(years, scenarioMult), pslf);
+      return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
-    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost }) };
+    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
     const leavers = [
       { p: scale * (1 - pT) * earlyShare,       ...leaver(1) },
       { p: scale * (1 - pT) * (1 - earlyShare), ...leaver(2) },
@@ -583,7 +623,8 @@
       // computeROI-compatible shape (consumed by ResultsView + all charts)
       school, program, yearly, yearsCount,
       totalSticker, totalAid, netCost,
-      principal, monthlyPay: loan.monthlyPay, totalInterest: loan.totalInterest, totalAllIn: loan.totalAllIn,
+      principal, monthlyPay: loan.monthlyPay, totalInterest: Math.max(0, loan.totalAllIn - principal), totalAllIn: loan.totalAllIn,
+      balanceAtRepayment: balance,
       loanTerm: loan.termYears,
       loanPaidOffAge: principal > 0 ? 18 + yearsCount + loan.termYears : null,
       salStart, salMid, empRate, salaryMult: mult,
@@ -636,7 +677,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
     monthlyPayment, totalLoanInterest,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
-    defaultFinishChance, default2plus2FinishChance, someCollegeIncome,
+    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, hsAnnual, hsCurve, balanceAtRepayment,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,
   };

@@ -47,13 +47,22 @@ function check(label, ok, detail) {
 }
 const close = (a, b) => Math.abs(a - b) < 0.01;
 
-// #3: Scorecard-backed salaries keep the program's mid/start trajectory.
+// #3 + anchoring: Scorecard-backed salaries keep the program's growth rate, and sal2yr sits at
+// career index 1.5 (2nd calendar year after completion).
 const cs = C.computeROI({
   schoolId: "university-of-virginia-main-campus", programId: "computer-science",
   residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639,
 });
-check("Scorecard salMid/salStart matches program ratio",
-  close(cs.salMid / cs.salStart, cs.program.salary_mid / cs.program.salary_start),
+{
+  const A = W.ROI_DATA.SALARY_ANCHORS;
+  const g = Math.pow(cs.program.salary_mid / cs.program.salary_start, 1 / (A.programMid - A.programStart));
+  const sal2yr = W.ROI_EARNINGS["university-of-virginia-main-campus"]["computer-science"].sal2yr;
+  check("Scorecard sal2yr anchored at index 1.5, growing at the program's rate",
+    close(cs.salStart * Math.pow(g, A.scorecard2yr), sal2yr) && close(cs.salMid / cs.salStart, Math.pow(g, 10)),
+    `sal2yr ${sal2yr} → year-0 ${Math.round(cs.salStart)}, year-10 ${Math.round(cs.salMid)}`);
+}
+check("Scorecard curve keeps the program's mid/start growth",
+  close(cs.salMid / cs.salStart, Math.pow(cs.program.salary_mid / cs.program.salary_start, 10 / 9)),
   `salStart ${Math.round(cs.salStart)} → salMid ${Math.round(cs.salMid)} (program ${cs.program.salary_start} → ${cs.program.salary_mid})`);
 
 // #2: 2+2 uses the same salary, employment, AOTC and PSLF model as computeROI.
@@ -90,12 +99,13 @@ for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001,
 
 // #5: IBR / PSLF payment never exceeds the 10-year standard payment.
 {
-  const hi = withSalary(250000, { pslf: true });
-  const std10 = C.monthlyPayment(hi.principal, 0.0639, 10);
+  // The cap applies to the balance when repayment starts (borrowed + interest accrued in school).
+  const hi = withSalary(400000, { pslf: true });
+  const std10 = C.monthlyPayment(hi.balanceAtRepayment, 0.0639, 10);
   check("PSLF payment capped at 10-yr standard (high earner)",
-    close(hi.monthlyPay, std10) && close(hi.pslfForgiven, 0) && hi.totalAllIn <= hi.principal + C.totalLoanInterest(hi.principal, 0.0639, 10) + 0.01,
+    close(hi.monthlyPay, std10) && close(hi.pslfForgiven, 0) && hi.totalAllIn <= hi.balanceAtRepayment + C.totalLoanInterest(hi.balanceAtRepayment, 0.0639, 10) + 0.01,
     `pays $${hi.monthlyPay.toFixed(0)}/mo (std10 $${std10.toFixed(0)}) · forgiven ${hi.pslfForgiven.toFixed(0)}`);
-  const ibr = withSalary(250000, { loanTerm: 20 }).repayment.ibr;
+  const ibr = withSalary(400000, { loanTerm: 20 }).repayment.ibr;
   check("IBR capped at 10-yr standard, even on a 20-yr loan term",
     ibr.capped && close(ibr.monthly, std10) && !ibr.forgives, `IBR $${ibr.monthly.toFixed(0)}/mo`);
   const lo = withSalary(45000, { pslf: true });
@@ -162,8 +172,8 @@ for (const [label, args, perYear, total] of [
   check("2-year program uses associate's rate", close(a.empRate, E.associate), `${twoYr.id}: ${a.empRate}`);
   const hs0 = uva.series[0].hsIncome, hs20 = uva.series[20].hsIncome;
   check("HS path discounted by the HS employment rate",
-    close(hs0, C.salaryAtYear(W.ROI_DATA.HS_GRAD_SALARY_START, W.ROI_DATA.HS_GRAD_SALARY_MID, W.ROI_DATA.HS_GRAD_GROWTH, 0) * E.hs) &&
-    close(hs20, C.salaryAtYear(W.ROI_DATA.HS_GRAD_SALARY_START, W.ROI_DATA.HS_GRAD_SALARY_MID, W.ROI_DATA.HS_GRAD_GROWTH, 20) * E.hs),
+    close(hs0, C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 0) * E.hs) &&
+    close(hs20, C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 20) * E.hs),
     `year 0 $${Math.round(hs0)} · year 20 $${Math.round(hs20)}`);
 }
 
@@ -205,6 +215,46 @@ for (const [label, args, perYear, total] of [
   check("Late-20s → late-50s growth within researched ×2.0–2.5 (UVA Economics)", ratio >= 2.0 && ratio <= 2.5, `×${ratio.toFixed(2)}`);
 }
 
+// Review round 2: curve anchoring, in-school interest, scenario symmetry.
+{
+  const R = W.ROI_DATA, A = R.SALARY_ANCHORS;
+  // HS curve passes through $33k at index 3 (age ~21).
+  const hc = C.hsCurve();
+  check("HS curve passes through its measured start ($33k at age ~21)",
+    close(C.salaryAtYear(hc.start, hc.mid, R.HS_GRAD_GROWTH, A.hsStart), R.HS_GRAD_SALARY_START),
+    `age 18: $${Math.round(hc.start)} · age 21: $${Math.round(C.salaryAtYear(hc.start, hc.mid, R.HS_GRAD_GROWTH, 3))}`);
+
+  // Loan: independent month-by-month nominal simulation vs. the model's real repayment total.
+  // Disburse each year's cost (grown by inflation) at the start of the year, accrue interest
+  // monthly through school + 6-month grace, amortize over 10 years, deflate each payment to today.
+  const r = 0.0639, pi = R.INFLATION, cost = 30000, years = 4;
+  let bal = 0;
+  for (let m = 0; m < (years + R.LOAN_GRACE_YEARS) * 12; m++) {
+    if (m % 12 === 0 && m / 12 < years) bal += cost * Math.pow(1 + pi, m / 12);
+    bal *= 1 + r / 12;
+  }
+  const pay = C.monthlyPayment(bal, r, 10);
+  let realSim = 0;
+  for (let m = 0; m < 120; m++) realSim += pay / Math.pow(1 + pi, years + R.LOAN_GRACE_YEARS + (m + 0.5) / 12);
+  const school = { ...C.getSchool("university-of-virginia-main-campus"), id: "loan-test", tuition_in: cost, room_board: 0, books: 0 };
+  const lr = C.computeROI({ schoolId: "loan-test", programId: "liberal-arts", getSchool: (id) => id === "loan-test" ? school : C.getSchool(id),
+    residency: "in", years, living: "on-campus", aid: 0, loanTerm: 10, loanRate: r, finishChance: 1 });
+  check("Loan real cost matches a month-by-month nominal simulation (within 1.5%)",
+    Math.abs(lr.totalRepaidReal / realSim - 1) < 0.015,
+    `model $${Math.round(lr.totalRepaidReal)} vs simulation $${Math.round(realSim)} (borrowed $${lr.principal})`);
+  check("In-school interest raises the balance above the amount borrowed",
+    lr.balanceAtRepayment > lr.principal * 1.1, `$${lr.principal} borrowed → $${Math.round(lr.balanceAtRepayment)} at repayment (today's $)`);
+
+  // Scenario multiplier scales every earnings path.
+  const base = { schoolId: "george-mason-university", programId: "economics", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
+  const b = C.computeROI(base), o = C.computeROI({ ...base, scenario: "optimistic" });
+  const hsInc = (x) => x.series.reduce((a, s) => a + s.hsIncome, 0);
+  check("Optimistic scenario scales HS earnings too (×1.12)", close(hsInc(o) / hsInc(b), 1.12),
+    `HS lifetime $${Math.round(hsInc(b) / 1000)}k → $${Math.round(hsInc(o) / 1000)}k`);
+  check("Optimistic scenario scales leave-early earnings too",
+    o.ifLeave.netRoi !== b.ifLeave.netRoi, `if leave: $${Math.round(b.ifLeave.netRoi / 1000)}k → $${Math.round(o.ifLeave.netRoi / 1000)}k`);
+}
+
 // Completion risk: results are the probability-weighted average of finishing and leaving.
 {
   const R = W.ROI_DATA;
@@ -231,7 +281,7 @@ for (const [label, args, perYear, total] of [
   check("Leaving without a degree is far worse than finishing",
     gmu.ifLeave.npv < 0.1 * gmu.ifFinish.npv, `PV if leave ${Math.round(gmu.ifLeave.npv / 1000)}k vs finish ${Math.round(gmu.ifFinish.npv / 1000)}k`);
   check("Some-college pay = HS pay × BLS ratio (1,020/930), at the some-college employment rate",
-    close(C.someCollegeIncome(10) / (C.salaryAtYear(R.HS_GRAD_SALARY_START, R.HS_GRAD_SALARY_MID, R.HS_GRAD_GROWTH, 10) * R.EMPLOY_RATE.hs),
+    close(C.someCollegeIncome(10) / C.hsAnnual(10),
           (1020 / 930) * R.EMPLOY_RATE.someCollege / R.EMPLOY_RATE.hs));
 
   const p22 = C.compute2plus2({ ccId: "northern-virginia-community-college", univId: "university-of-virginia-main-campus",
