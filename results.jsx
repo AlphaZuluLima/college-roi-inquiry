@@ -255,7 +255,8 @@ function RepaymentPanel({ result }) {
   const { repayment: rp, salStart } = r;
   const plans = [
     { label: "Standard",   sub: `${rp.standard.termYears}-yr payoff`, monthly: rp.standard.monthly, active: true  },
-    { label: "IBR (new)",  sub: `20-yr → forgiven†`,              monthly: rp.ibr.monthly,      active: false },
+    { label: "IBR (new)",  sub: rp.ibr.capped ? `capped at 10-yr std · no forgiveness` : `20-yr → forgiven†`,
+                                                                   monthly: rp.ibr.monthly,      active: false },
     { label: "RAP",        sub: `30-yr → forgiven†`,              monthly: rp.rap.monthly,      active: false },
   ];
   return (

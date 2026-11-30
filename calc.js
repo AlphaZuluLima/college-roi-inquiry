@@ -8,6 +8,7 @@
   const HORIZON_YEARS = 50;
   const PSLF_TERM    = 10;    // years of qualifying payments before forgiveness
   const IBR_FPL_150  = 23475; // 150% of 2025 federal poverty line, single filer
+  const RAP_MIN_MONTHLY = 10; // RAP minimum payment, $/month
 
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
 
@@ -125,17 +126,25 @@
     const stdTotalInterest = totalLoanInterest(principal, loanRate, loanTerm);
 
     // Repayment plan projections (informational — shown alongside result, not used in series).
-    // RAP rate = min(10%, floor(AGI/$10k)+1%).
-    // NOTE: RAP also specifies a $50/month reduction per dependent (min $10/month), which is
-    // omitted here because household size is unknown. RAP payments are overstated for borrowers
-    // with dependents.
-    const ibrNewMonthly = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
-    const rapRatePct    = Math.min(10, Math.floor(salStart / 10000) + 1);
-    const rapMonthly    = principal > 0 ? (salStart * rapRatePct / 100) / 12 : 0;
+    //
+    // IBR (new): 10% of income above 150% FPL, but never more than the 10-year standard payment
+    // (computed on the balance when entering IBR). A borrower who hits the cap is effectively on
+    // the 10-year standard schedule: the loan is paid off in 10 years and nothing is forgiven.
+    const std10MonthlyPay = monthlyPayment(principal, loanRate, 10);
+    const ibrUncapped     = principal > 0 ? Math.max(0, (salStart - IBR_FPL_150) * 0.10 / 12) : 0;
+    const ibrCapped       = principal > 0 && ibrUncapped >= std10MonthlyPay;
+    const ibrNewMonthly   = ibrCapped ? std10MonthlyPay : ibrUncapped;
+    //
+    // RAP: a flat % of the whole AGI by bracket — $10,001–$20,000 → 1%, $20,001–$30,000 → 2%, …,
+    // $90,001–$100,000 → 9%, over $100,000 → 10% — with a $10/month minimum payment.
+    // NOTE: RAP also specifies a $50/month reduction per dependent, which is omitted here because
+    // household size is unknown. RAP payments are overstated for borrowers with dependents.
+    const rapRatePct = clamp(Math.ceil(salStart / 10000) - 1, 0, 10);
+    const rapMonthly = principal > 0 ? Math.max(RAP_MIN_MONTHLY, (salStart * rapRatePct / 100) / 12) : 0;
     const repayment = {
       standard: { monthly: stdMonthlyPay, termYears: loanTerm, forgives: false },
-      ibr:      { monthly: ibrNewMonthly, termYears: 20,       forgives: true  },
-      rap:      { monthly: rapMonthly,    termYears: 30,       forgives: true  },
+      ibr:      { monthly: ibrNewMonthly, termYears: ibrCapped ? 10 : 20, forgives: !ibrCapped, capped: ibrCapped },
+      rap:      { monthly: rapMonthly,    termYears: 30,       forgives: true, ratePct: rapRatePct },
     };
 
     if (!pslf) {
@@ -146,8 +155,10 @@
       };
     }
 
-    // PSLF: IBR (new) payment = max(0, (AGI − 150% FPL) × 10% / 12).
-    const pslfMonthlyPay = ibrNewMonthly; // already 0 when nothing is borrowed
+    // PSLF: IBR (new) payments, capped at the 10-year standard payment (see above); 0 when
+    // nothing is borrowed. At the cap the loan is fully repaid in PSLF_TERM years, so
+    // pslfForgiven comes out 0 and total paid equals principal + standard 10-yr interest.
+    const pslfMonthlyPay = ibrNewMonthly;
     // Remaining balance after PSLF_TERM years of IBR payments (standard amortization formula).
     let pslfForgiven = 0;
     if (principal > 0) {

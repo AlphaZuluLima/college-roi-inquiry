@@ -67,4 +67,38 @@ for (const scenario of ["base", "optimistic", "pessimistic"]) {
     `AOTC ${p22.totalAotc} · PSLF payment ${Math.round(p22.monthlyPay)}/mo`);
 }
 
+// #4: RAP rate brackets ($10,001–$20,000 → 1%, …, over $100,000 → 10%) and $10/mo minimum.
+// salStart (the AGI proxy) is driven through a custom program with fixed salaries.
+function withSalary(salary, extra = {}) {
+  const prog = { id: "test-prog", salary_start: salary, salary_mid: salary, growth: 0, employ_field: 1 };
+  return C.computeROI({
+    schoolId: "university-of-virginia-main-campus", programId: "test-prog",
+    getProgram: (id) => id === "test-prog" ? prog : C.getProgram(id),
+    getSchool: (id) => ({ ...C.getSchool(id), id: "no-scorecard" }), // skip Scorecard + multiplier
+    residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639, ...extra,
+  });
+}
+for (const [agi, pct] of [[8000, 0], [10000, 0], [15000, 1], [20000, 1], [20001, 2], [45000, 4], [100000, 9], [100001, 10], [250000, 10]]) {
+  const rap = withSalary(agi).repayment.rap;
+  const expected = Math.max(10, agi * pct / 100 / 12);
+  check(`RAP at AGI $${agi} → ${pct}%`, rap.ratePct === pct && close(rap.monthly, expected),
+    `got ${rap.ratePct}% · $${rap.monthly.toFixed(2)}/mo`);
+}
+
+// #5: IBR / PSLF payment never exceeds the 10-year standard payment.
+{
+  const hi = withSalary(250000, { pslf: true });
+  const std10 = C.monthlyPayment(hi.principal, 0.0639, 10);
+  check("PSLF payment capped at 10-yr standard (high earner)",
+    close(hi.monthlyPay, std10) && close(hi.pslfForgiven, 0) && hi.totalAllIn <= hi.principal + C.totalLoanInterest(hi.principal, 0.0639, 10) + 0.01,
+    `pays $${hi.monthlyPay.toFixed(0)}/mo (std10 $${std10.toFixed(0)}) · forgiven ${hi.pslfForgiven.toFixed(0)}`);
+  const ibr = withSalary(250000, { loanTerm: 20 }).repayment.ibr;
+  check("IBR capped at 10-yr standard, even on a 20-yr loan term",
+    ibr.capped && close(ibr.monthly, std10) && !ibr.forgives, `IBR $${ibr.monthly.toFixed(0)}/mo`);
+  const lo = withSalary(45000, { pslf: true });
+  check("PSLF below the cap is unchanged (pays IBR, rest forgiven)",
+    close(lo.monthlyPay, (45000 - 23475) * 0.10 / 12) && lo.pslfForgiven > 0,
+    `pays $${lo.monthlyPay.toFixed(0)}/mo · forgiven $${lo.pslfForgiven.toFixed(0)}`);
+}
+
 process.exit(results.every(Boolean) ? 0 : 1);
