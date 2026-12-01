@@ -433,6 +433,11 @@ for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with
     `${vals.length} schools`);
   check("$110k+ aid at UVA: IPEDS all-student average below Scorecard's federal-aid-only figure",
     A[uva] > 0 && A[uva] < sc, `$${A[uva]} vs Scorecard $${sc}`);
+  // Howard's 2022-23 report left institutional grants out of its federal-aid group, which would
+  // credit them all to students without federal aid ($42.8k); flagged, it uses scaled Scorecard.
+  const how = "howard-university", hsc = INC[how][5] - INC[how][4];
+  check("$110k+ aid: inconsistent IPEDS reports fall back to scaled Scorecard (Howard)",
+    A[how] > 0 && A[how] <= hsc, `$${A[how]} vs Scorecard $${hsc}`);
 }
 
 process.exit(results.every(Boolean) ? 0 : 1);

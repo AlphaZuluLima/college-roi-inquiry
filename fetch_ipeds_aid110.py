@@ -28,11 +28,21 @@ top-income-quartile dependent full-time students receive institutional grants at
 
 Known biases: at no-loan schools families just under $110k may also get no Title IV aid and are
 counted as $110k+, and private schools' international students (not Title IV eligible) are
-counted too — both push the estimate up at wealthy privates. Schools without IPEDS data keep the
-Scorecard figure (app.jsx aidForBracket).
+counted too — both push the estimate up at wealthy privates.
+
+Inconsistent reports: some schools report the Title IV group's grants without their institutional
+grants (Howard 2022-23: $6.5M, about its federal grants alone, vs $46.8M institutional), which
+hands all institutional aid to the students outside it (Howard: $72k each). Students without Title
+IV aid normally get less grant aid per head than those with it, so a school is flagged when its
+per-student figure outside the group beats the group's by more than 10% and $1,000. Flagged
+schools, and schools missing from IPEDS, use Scorecard's $110k+ aid (cost of attendance - net
+price, income.js) times the median ratio of this estimate to Scorecard's at unflagged schools of
+the same type (all types pooled when fewer than 50). Flagged schools without Scorecard data cap
+the outside students' average at the group's.
 
 Usage:
-  python fetch_ipeds_aid110.py [--year 2223] [--data data.js] [--out aid110.js] [--csv sfa2223.csv]
+  python fetch_ipeds_aid110.py [--year 2223] [--data data.js] [--income income.js] [--out aid110.js]
+                               [--csv sfa2223.csv]
 """
 
 import argparse
@@ -42,7 +52,7 @@ import sys
 import urllib.request
 import zipfile
 
-from scorecard_ids import load_data_schools
+from scorecard_ids import load_data_schools, read_js_object
 
 URL = "https://nces.ed.gov/ipeds/datacenter/data/SFA{year}.zip"
 
@@ -55,8 +65,12 @@ def num(row, key):
         return None
 
 
+FLAG_RATIO, FLAG_DOLLARS, MIN_RATIO_N = 1.10, 1000, 50
+
+
 def estimate(row):
-    """Average grant aid for all FTFT $110k+ students, or None if IPEDS lacks the data."""
+    """(average grant aid for all FTFT $110k+ students, flagged, capped estimate) or None if IPEDS
+    lacks the data. flagged = the report looks inconsistent (see the docstring)."""
     public = num(row, "GIS4N2") is not None
     t4, allg = ("GIS4", "GIST") if public else ("GRN4", "GRNT")
     if public:
@@ -73,9 +87,26 @@ def estimate(row):
         return None
     out_n = max(0.0, cohort - t4_n)
     out_grants = max(0.0, all_grants - t4_grants)
-    if hi_n + out_n <= 0:
+    if hi_n + out_n <= 0 or t4_n <= 0:
         return None
-    return (hi_grants + out_grants) / (hi_n + out_n)
+    t4_avg = t4_grants / t4_n
+    out_avg = out_grants / out_n if out_n else 0.0
+    flagged = out_avg > FLAG_RATIO * t4_avg and out_avg - t4_avg > FLAG_DOLLARS
+    capped = (hi_grants + out_n * min(out_avg, t4_avg)) / (hi_n + out_n)
+    return (hi_grants + out_grants) / (hi_n + out_n), flagged, capped
+
+
+def scorecard_aid110(nets):
+    """Scorecard's $110k+ grant aid (cost of attendance - net price) from an income.js row, or None."""
+    if not nets or nets[4] is None or not nets[5]:
+        return None
+    return max(0.0, nets[5] - nets[4])
+
+
+def median(xs):
+    xs = sorted(xs)
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
 def load_rows(args):
@@ -95,19 +126,50 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--year", default="2223", help="IPEDS SFA year code, e.g. 2223 for 2022-23")
     ap.add_argument("--data", default="data.js")
+    ap.add_argument("--income", default="income.js", help="Scorecard net price by income (fallback)")
     ap.add_argument("--out", default="aid110.js")
     ap.add_argument("--csv", help="use an already-downloaded sfaYYYY.csv instead of downloading")
     args = ap.parse_args()
 
     rows = {r["UNITID"].strip(): r for r in load_rows(args)}
     schools = load_data_schools(args.data)
-    out = {}
+    income = read_js_object(args.income, "ROI_INCOME") or {}
+    est, sc = {}, {}
     for s in schools:
         row = rows.get(str(s["unitid"])) if s["unitid"] else None
-        est = estimate({k.strip(): v for k, v in row.items()}) if row else None
-        if est is not None:
-            out[s["id"]] = round(est)
-    print(f"{len(schools)} data.js schools; $110k+ estimate for {len(out)}", file=sys.stderr)
+        e = estimate({k.strip(): v for k, v in row.items()}) if row else None
+        if e is not None:
+            est[s["id"]] = e
+        a = scorecard_aid110(income.get(s["id"]))
+        if a is not None:
+            sc[s["id"]] = a
+
+    # Median (this estimate / Scorecard's) at unflagged schools, by school type.
+    by_type = {}
+    for s in schools:
+        e, a = est.get(s["id"]), sc.get(s["id"])
+        if e and not e[1] and a and a > 0:
+            by_type.setdefault(s["type"], []).append(e[0] / a)
+    pooled = median([r for rs in by_type.values() for r in rs])
+    ratio = {t: median(rs) if len(rs) >= MIN_RATIO_N else pooled for t, rs in by_type.items()}
+    for t in sorted(ratio):
+        print(f"  {t}: IPEDS/Scorecard median {ratio[t]:.2f} (n={len(by_type[t])})", file=sys.stderr)
+
+    out, n_flag, n_sc, n_cap = {}, 0, 0, 0
+    for s in schools:
+        e, a = est.get(s["id"]), sc.get(s["id"])
+        if e and not e[1]:
+            out[s["id"]] = round(e[0])
+            continue
+        n_flag += bool(e)
+        if a is not None:
+            out[s["id"]] = round(a * ratio.get(s["type"], pooled))
+            n_sc += 1
+        elif e:
+            out[s["id"]] = round(e[2])
+            n_cap += 1
+    print(f"{len(schools)} data.js schools; $110k+ estimate for {len(out)} "
+          f"({n_flag} flagged inconsistent; {n_sc} from scaled Scorecard, {n_cap} capped)", file=sys.stderr)
 
     y = args.year
     with open(args.out, "w", encoding="utf-8", newline="") as f:
