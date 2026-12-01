@@ -514,7 +514,7 @@
   }
 
   // Default chance of finishing a 2+2 path: national share of community-college starters who
-  // transfer to a four-year school × share of those transfers who then earn a bachelor's (CCRC).
+  // transfer to a four-year school × share of those transfers who then earn a bachelor's (NSC).
   function default2plus2FinishChance() {
     return D.CC_TRANSFER_RATE * D.TRANSFER_BACHELOR_RATE;
   }
@@ -758,7 +758,7 @@
     const phaseOf = (y) => y < 2 ? "cc" : y < 4 ? "univ" : "work";
 
     // Completion risk. Default chance = national share of CC starters who transfer × share of
-    // transfers who earn a bachelor's (CCRC). Ways to leave without a degree:
+    // transfers who earn a bachelor's (NSC). Ways to leave without a degree:
     //   • never transfer, leave after year 1 at the CC (share set by the CC's 1st-year retention)
     //   • never transfer, leave after year 2 at the CC
     //   • transfer, then leave after one year at the university

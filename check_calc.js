@@ -394,8 +394,8 @@ for (const [label, args, perYear, total] of [
 
   const p22 = C.compute2plus2({ ccId: "northern-virginia-community-college", univId: "university-of-virginia-main-campus",
     programId: "economics", loanTerm: 10, loanRate: 0.0639 });
-  check("2+2 default chance = 33% transfer × 48% finish (CCRC)",
-    close(p22.finishChance, 0.33 * 0.48) && p22.finishChanceSource === "transfer", `${(p22.finishChance * 100).toFixed(1)}%`);
+  check("2+2 default chance = 31.6% transfer × 48.7% finish (NSC)",
+    close(p22.finishChance, 0.316 * 0.487) && p22.finishChanceSource === "transfer", `${(p22.finishChance * 100).toFixed(1)}%`);
   check("2+2 expected result = weighted average",
     close(p22.netRoi, p22.finishChance * p22.ifFinish.netRoi + (1 - p22.finishChance) * p22.ifLeave.netRoi),
     `leavers avg ${p22.ifLeave.avgYears.toFixed(2)} yrs`);

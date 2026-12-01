@@ -10496,7 +10496,7 @@ const SCHOOL_MULT = {
 const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
   netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"Scorecard 2025 data year (latest.cost.net_price.*; Title IV recipients only). Grant aid = Scorecard cost of attendance − net price; $110k+: IPEDS SFA 2022–23 grants averaged over all first-time students from $110k+ families, incl. those with no federal aid (fetch_ipeds_aid110.py)", released:"Fetched Nov 2026", cadence:"Annual (fall release)" },
-  completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
+  completion: { src:"College Scorecard completion rates; NSC Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; NSC fall 2018 entrants; BLS 2024", released:"2024–26", cadence:"Annual" },
   timeToDegree: { src:"IPEDS Graduation Rates (DRVGR 2023)", vintage:"Fall 2017 bachelor's cohort: within 4/5/6 years; 2-year schools: within 100%/150% of normal time (fetch_ipeds_time_to_degree.py)", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"Field-of-study earnings fetched Nov 2026", cadence:"Annual" },
@@ -10595,9 +10595,10 @@ const TAX = {
 // Completion risk (see calc.js):
 //   • Leaving without a degree: BLS "Education pays, 2024" (age 25+, full-time) — some college,
 //     no degree $1,020/wk vs. HS diploma $930/wk; unemployment 3.8% vs. 4.2%.
-//   • 2+2 default: CCRC/Aspen "Tracking Transfer" (Feb 2024) — about a third (33%) of
-//     community-college starters transfer to a four-year school; 48% of those earn a bachelor's
-//     within six years of CC entry (16% of all starters).
+//   • 2+2 default: National Student Clearinghouse "Tracking Transfer" (updated Mar 2026; fall
+//     2018 entrants, first-time-ever-in-college) — 31.6% of community-college starters transfer
+//     to a four-year school within six years; 48.7% of those earn a bachelor's within six years
+//     of CC entry (15.4% of all starters).
 //   • Time to degree: ttd.js (fetch_ipeds_time_to_degree.py) — IPEDS shares of graduates
 //     finishing on time, 1 and 2 years late.
 //   • FALLBACK_GRAD_RATE matches the fallback fetch_all_states.py uses when Scorecard has no rate.
@@ -10614,8 +10615,8 @@ const SALARY_ANCHORS = { programStart: 0.5, programMid: 9.5, scorecard2yr: 1.5, 
 // 6-month grace period before repayment starts (studentaid.gov; FSA plain-language disclosure).
 const LOAN_GRACE_YEARS = 0.5;
 const SOME_COLLEGE_EARNINGS_RATIO = 1020 / 930;
-const CC_TRANSFER_RATE        = 0.33;
-const TRANSFER_BACHELOR_RATE  = 0.48;
+const CC_TRANSFER_RATE        = 0.316;
+const TRANSFER_BACHELOR_RATE  = 0.487;
 const FALLBACK_GRAD_RATE      = 0.50;
 const MIDCAREER_GROWTH_CAP = 0.02;
 const LATE_CAREER_START    = 30;   // work years after graduation
