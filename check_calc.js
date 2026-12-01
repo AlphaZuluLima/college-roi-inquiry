@@ -206,9 +206,9 @@ for (const [label, args, perYear, total] of [
   const a = C.computeROI({ schoolId: cc.id, programId: twoYr.id, residency: "in", years: 2, living: "with-parents", aid: 0, loanTerm: 10, loanRate: 0.0639 });
   check("2-year program uses associate's rate", close(a.empRate, E.associate), `${twoYr.id}: ${a.empRate}`);
   const hs0 = uva.series[0].hsIncome, hs20 = uva.series[20].hsIncome;
-  check("HS path discounted by the HS employment rate",
-    close(hs0, C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 0) * E.hs) &&
-    close(hs20, C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 20) * E.hs),
+  check("HS path: pay after tax, discounted by the HS employment rate",
+    close(hs0, C.afterTax(C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 0)) * E.hs) &&
+    close(hs20, C.afterTax(C.salaryAtYear(C.hsCurve().start, C.hsCurve().mid, W.ROI_DATA.HS_GRAD_GROWTH, 20)) * E.hs),
     `year 0 $${Math.round(hs0)} · year 20 $${Math.round(hs20)}`);
 }
 
@@ -246,7 +246,9 @@ for (const [label, args, perYear, total] of [
     close(at(econ, 20, 0.03) / at(econ, 19, 0.03), 1.03), `${((at(econ, 20, 0.03) / at(econ, 19, 0.03) - 1) * 100).toFixed(2)}%/yr`);
   const u = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "economics",
     residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 });
-  const ratio = u.series[4 + 35].degreeIncome / u.series[4 + 5].degreeIncome;
+  // Pre-tax pay (the series is after tax, which grows more slowly as tax rates rise with pay).
+  const pay = (wy) => C.degreeSalaryAtYear(u.salStart, u.salMid, econ, null, wy);
+  const ratio = pay(35) / pay(5);
   check("Late-20s → late-50s growth within researched ×2.0–2.5 (UVA Economics)", ratio >= 2.0 && ratio <= 2.5, `×${ratio.toFixed(2)}`);
 }
 
@@ -284,8 +286,10 @@ for (const [label, args, perYear, total] of [
   const base = { schoolId: "george-mason-university", programId: "economics", residency: "in", years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0639 };
   const b = C.computeROI(base), o = C.computeROI({ ...base, scenario: "optimistic" });
   const hsInc = (x) => x.series.reduce((a, s) => a + s.hsIncome, 0);
-  check("Optimistic scenario scales HS earnings too (×1.12)", close(hsInc(o) / hsInc(b), 1.12),
-    `HS lifetime $${Math.round(hsInc(b) / 1000)}k → $${Math.round(hsInc(o) / 1000)}k`);
+  // The scenario scales pre-tax pay; taxes then apply to the scaled pay.
+  check("Optimistic scenario scales HS pay too (×1.12 before tax)",
+    [0, 10, 30].every(y => close(o.series[y].hsIncome, C.afterTax(C.hsPay(y) * 1.12) * R.EMPLOY_RATE.hs)),
+    `HS lifetime after tax $${Math.round(hsInc(b) / 1000)}k → $${Math.round(hsInc(o) / 1000)}k`);
   check("Optimistic scenario scales leave-early earnings too",
     o.ifLeave.netRoi !== b.ifLeave.netRoi, `if leave: $${Math.round(b.ifLeave.netRoi / 1000)}k → $${Math.round(o.ifLeave.netRoi / 1000)}k`);
 }
@@ -384,9 +388,9 @@ for (const [label, args, perYear, total] of [
   // enrolling — but far below finishing.
   check("Leaving without a degree is far worse than finishing",
     gmu.ifLeave.npv < 0.1 * gmu.ifFinish.npv, `PV if leave ${Math.round(gmu.ifLeave.npv / 1000)}k vs finish ${Math.round(gmu.ifFinish.npv / 1000)}k`);
-  check("Some-college pay = HS pay × BLS ratio (1,020/930), at the some-college employment rate",
-    close(C.someCollegeIncome(10) / C.hsAnnual(10),
-          (1020 / 930) * R.EMPLOY_RATE.someCollege / R.EMPLOY_RATE.hs));
+  check("Some-college pay = HS pay × BLS ratio (1,020/930), after tax, at the some-college employment rate",
+    Math.abs(C.someCollegePay(10) / C.hsPay(10) - 1020 / 930) < 1e-9 &&
+    close(C.someCollegeIncome(10), C.afterTax(C.someCollegePay(10)) * R.EMPLOY_RATE.someCollege));
 
   const p22 = C.compute2plus2({ ccId: "northern-virginia-community-college", univId: "university-of-virginia-main-campus",
     programId: "economics", loanTerm: 10, loanRate: 0.0639 });
@@ -445,6 +449,37 @@ for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with
   const how = "howard-university", hsc = INC[how][5] - INC[how][4];
   check("$110k+ aid: inconsistent IPEDS reports fall back to scaled Scorecard (Howard)",
     A[how] > 0 && A[how] <= hsc, `$${A[how]} vs Scorecard $${hsc}`);
+}
+
+// Taxes: earnings on every path are compared after tax (D.TAX; OECD Education at a Glance A5).
+{
+  const R = W.ROI_DATA;
+  // $50,000 single: taxable $33,900 → 10% × 12,400 + 12% × 21,500 = $3,820 federal; FICA 7.65% =
+  // $3,825; state/local 2.4% + (50,000 − 34,700) / (62,200 − 34,700) × 1.1% ≈ 2.312% → $1,156.
+  const st = 0.013 + (50000 - 34700) / (62200 - 34700) * 0.011;
+  check("Taxes at $50k: federal $3,820, FICA 7.65%, state/local interpolated (ITEP)",
+    close(C.incomeTax(50000), 3820) && close(C.afterTax(50000), 50000 - 3820 - 3825 - 50000 * st),
+    `after tax $${Math.round(C.afterTax(50000))}`);
+  check("Taxes: none at $0; below the standard deduction only FICA and state/local",
+    C.afterTax(0) === 0 && C.incomeTax(16000) === 0, `$16k → $${Math.round(C.afterTax(16000))}`);
+  // Above $1.89M every rate is flat: an extra $100k keeps 1 − 37% federal − 1.45% Medicare −
+  // 0.9% Additional Medicare − 4% state/local, and no Social Security (past the wage base).
+  const extra = C.afterTax(2100000) - C.afterTax(2000000);
+  check("Taxes: top bracket; Social Security stops at the wage base; Additional Medicare applies",
+    close(extra, 100000 * (1 - 0.37 - 0.0145 - 0.009 - 0.04)), `keeps $${Math.round(extra)} of $100k`);
+  // Average tax rate rises with pay.
+  const avg = [20000, 40000, 80000, 160000, 320000].map(g => 1 - C.afterTax(g) / g);
+  check("Taxes: average rate rises with pay", avg.every((v, i) => i === 0 || v > avg[i - 1]),
+    avg.map(v => (v * 100).toFixed(1) + "%").join(" → "));
+  // Degree path: after-tax pay, employment-weighted; debt burden still on pre-tax pay.
+  const r = C.computeROI({ schoolId: "university-of-virginia-main-campus", programId: "economics", residency: "in",
+    years: 4, living: "on-campus", aid: 0, loanTerm: 10, loanRate: 0.0652, finishChance: 1 });
+  const econ = C.getProgram("economics"), pay = (wy) => C.degreeSalaryAtYear(r.salStart, r.salMid, econ, null, wy);
+  check("Degree path: pay after tax × employment rate; debt-to-income on pre-tax pay",
+    [0, 10, 40].every(wy => close(r.series[4 + wy].degreeIncome, C.afterTax(pay(wy)) * r.empRate)) &&
+    close(r.monthlyIncomeYr1, pay(0) * r.empRate / 12),
+    `yr-1 $${Math.round(pay(0))} pre-tax → $${Math.round(r.series[4].degreeIncome)} after tax (expected)`);
+  check("RAP still uses pre-tax AGI", close(r.repayment.rap.agiNominal / Math.pow(1 + R.INFLATION, 4.5 + 0.5), pay(0)));
 }
 
 process.exit(results.every(Boolean) ? 0 : 1);

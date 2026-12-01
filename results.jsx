@@ -48,9 +48,9 @@ function VerdictCard({ result }) {
   })[v] || { kicker: "ROI UNKNOWN", line: "Not enough data to determine the payoff.", tone: "warn" };
   const m = r.npvMultiple;
   const basis = r.npv == null ? null
-    : `Present-value gain ${r.npv >= 0 ? "+" : "−"}${fmt$(Math.abs(r.npv))}` +
+    : `Present-value gain after taxes ${r.npv >= 0 ? "+" : "−"}${fmt$(Math.abs(r.npv))}` +
       (Number.isFinite(m) ? ` = ${m.toFixed(1)}× the full cost` : "") +
-      ` (loans + wages forgone in school), at a ${fmtPct(r.discountRate, 1)} discount rate.`;
+      ` (loans + after-tax wages forgone in school), at a ${fmtPct(r.discountRate, 1)} discount rate.`;
   const src = { school: "the school's completion rate", transfer: "national transfer-and-finish rate", override: "your estimate" }[r.finishChanceSource];
   const odds = r.finishChance == null ? null
     : `Weighs a ${fmtPct(r.finishChance, 0)} chance of finishing (${src}): ` +
@@ -67,7 +67,7 @@ function VerdictCard({ result }) {
       </div>
       <div className="verdict-grid">
         <div>
-          <div className="vg-lbl">Expected lifetime gain vs. HS only</div>
+          <div className="vg-lbl">Expected lifetime gain vs. HS only, after tax</div>
           <div className={"vg-num mono " + (r.netRoi >= 0 ? "pos" : "neg")}>
             {r.netRoi >= 0 ? "+" : ""}{fmt$(r.netRoi)}
           </div>
@@ -422,7 +422,7 @@ function ResultsView({ result }) {
       <Section
         kicker="Section 01"
         title="Earnings vs. debt over a lifetime"
-        dek={`Cumulative net cash position by age, comparing the ${r.program.name} path at ${r.school.short} against finishing high school and either working or investing the cost of college in the S&P 500.`}
+        dek={`Cumulative net cash position after taxes by age, comparing the ${r.program.name} path at ${r.school.short} against finishing high school and either working or investing the cost of college in the S&P 500.`}
       >
         <ExpandableChart label="Earnings vs. debt over a lifetime">
           <EarningsChart result={r} width={760} height={380} />
@@ -450,13 +450,13 @@ function ResultsView({ result }) {
       <Section
         kicker="Section 03"
         title="Compared to the alternatives"
-        dek="Lifetime cumulative cash by age 68 across three paths. The 'invest the cost' path assumes someone with a HS diploma works while putting equivalent dollars into the S&P 500 at long-run real returns."
+        dek="Lifetime cumulative after-tax cash by age 68 across three paths. The 'invest the cost' path assumes someone with a HS diploma works while putting equivalent dollars into the S&P 500 at long-run real returns."
       >
         <ExpandableChart label="Compared to the alternatives">
           <CompareBars result={r} width={680} height={220} />
         </ExpandableChart>
         <p className="footnote">
-          Baselines: <Info source={D.SOURCES.hsBaseline} label="HS earnings" detail="Median weekly earnings × 52, BLS Current Population Survey" /> · S&P 500 long-run real return ~7%.
+          Baselines: <Info source={D.SOURCES.hsBaseline} label="HS earnings" detail="Median weekly earnings × 52, BLS Current Population Survey" /> · <Info source={D.SOURCES.taxes} label="Taxes" detail="Earnings on every path are after federal income tax (2026 brackets, single filer, standard deduction), Social Security and Medicare, and the national average state and local income tax rate for that income (ITEP). Loans and savings are paid from after-tax pay. Tax credits and the student loan interest deduction aren't modeled." /> · S&P 500 long-run real return ~7%.
         </p>
       </Section>
     </div>

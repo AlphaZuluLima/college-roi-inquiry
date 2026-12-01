@@ -10502,7 +10502,8 @@ const SOURCES = {
   loanRate:   { src:"Federal Student Aid",                            vintage:"2026–27 award year",            released:"May 2026",    cadence:"Annual (July 1)" },
   privateLoan:{ src:"Credible, private student loan APR trends",       vintage:"Nov 2025–Oct 2026, co-signed", released:"Nov 2026",    cadence:"Monthly" },
   hsBaseline: { src:"BLS CPS / NCES",                                  vintage:"2024: age 16–24 start; age 25–34 mid (NCES CPS)", released:"2024–25", cadence:"Annual" },
-  sp500:      { src:"S&P 500 historical real return",                 vintage:"1928–2024 long-run avg.",       released:"—",           cadence:"Static (~7%/yr)" },
+  taxes:      { src:"IRS (2026 brackets), SSA (2026 wage base), ITEP Who Pays? 7th ed. (state & local)", vintage:"2026 federal law; state 2024 law", released:"Oct 2025 / Jan 2024", cadence:"Annual" },
+  sp500:      { src:"S&P 500 historical real return",                vintage:"1928–2024 long-run avg.",       released:"—",           cadence:"Static (~7%/yr)" },
 };
 
 // SNAPSHOT_DATE / the freshness badge describe the bundled tuition and cost data (data.js), which
@@ -10558,6 +10559,27 @@ const INFLATION            = 0.025;
 // path keeps the comparison apples-to-apples; the salary figures are medians for people who
 // work, so this is the only employment adjustment.
 const EMPLOY_RATE = { hs: 0.958, someCollege: 0.962, associate: 0.972, bachelor: 0.975 };
+// Taxes on earnings. Loan payments and savings come out of after-tax pay, so earnings on every
+// path are compared after tax, as in OECD Education at a Glance's private returns (earnings net
+// of income taxes and social contributions; indicator A5). calc.js afterTax():
+//   • federal income tax, single filer, 2026 law (IRS IR-2025-103 / Rev. Proc. 2025-32):
+//     standard deduction $16,100; 10% to $12,400 of taxable income, 12% to $50,400, 22% to
+//     $105,700, 24% to $201,775, 32% to $256,225, 35% to $640,600, 37% above. Brackets are
+//     indexed to inflation, so they're held fixed in today's dollars.
+//   • payroll: Social Security 6.2% up to the $184,500 wage base (SSA, 2026), Medicare 1.45%,
+//     plus 0.9% Additional Medicare Tax over $200,000 (single).
+//   • state and local income tax: national average share of income by income group, read off
+//     between the groups' average incomes (ITEP "Who Pays?" 7th ed., U.S. average, 2024 law at
+//     2023 incomes): $13.6k −0.3% (refundable credits), $34.7k 1.3%, $62.2k 2.4%, $108.1k 3.0%,
+//     $186.8k 3.2%, $428.8k 3.5%, $1.89M 4.0%.
+// Not modeled: tax credits (EITC, child credits) and the student loan interest deduction (at
+// most $2,500 of interest a year), and filing jointly after marriage.
+const TAX = {
+  standardDeduction: 16100,
+  federal: [[12400, 0.10], [50400, 0.12], [105700, 0.22], [201775, 0.24], [256225, 0.32], [640600, 0.35], [Infinity, 0.37]],
+  ssRate: 0.062, ssWageBase: 184500, medicareRate: 0.0145, addlMedicareRate: 0.009, addlMedicareOver: 200000,
+  stateLocal: [[13600, -0.003], [34700, 0.013], [62200, 0.024], [108100, 0.030], [186800, 0.032], [428800, 0.035], [1889900, 0.040]],
+};
 // Long-run real salary growth for degree holders, after the start → mid-career climb (work
 // years 0–10, which comes from the salary data):
 //   • work years 10–30: the program's growth rate, capped at MIDCAREER_GROWTH_CAP;
@@ -10602,4 +10624,4 @@ window.ROI_DATA = { SCHOOLS, PROGRAMS, SCHOOL_MULT, SOURCES,
   FED_LOAN_RATE, SP500_REAL_RETURN, INFLATION, EMPLOY_RATE,
   MIDCAREER_GROWTH_CAP, LATE_CAREER_START, LATE_CAREER_GROWTH,
   SOME_COLLEGE_EARNINGS_RATIO, CC_TRANSFER_RATE, TRANSFER_BACHELOR_RATE, FALLBACK_GRAD_RATE,
-  SALARY_ANCHORS, LOAN_GRACE_YEARS, FEDERAL_AID };
+  SALARY_ANCHORS, LOAN_GRACE_YEARS, FEDERAL_AID, TAX };

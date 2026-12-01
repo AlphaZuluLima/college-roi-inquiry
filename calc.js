@@ -196,6 +196,37 @@
     return program.typical_years === 2 ? E.associate : E.bachelor;
   }
 
+  // Pay after taxes for one person's yearly earnings (today's dollars): federal income tax
+  // (single filer, standard deduction), Social Security and Medicare, and the average state and
+  // local income tax rate for that income (D.TAX has the sources). Loan payments and savings come
+  // out of after-tax pay, so every earnings path is compared after tax. RAP still uses pre-tax AGI.
+  function incomeTax(gross) {
+    let tax = 0, lo = 0;
+    const taxable = Math.max(0, gross - D.TAX.standardDeduction);
+    for (const [hi, rate] of D.TAX.federal) {
+      if (taxable <= lo) break;
+      tax += (Math.min(taxable, hi) - lo) * rate;
+      lo = hi;
+    }
+    return tax;
+  }
+  function stateLocalRate(gross) {
+    const pts = D.TAX.stateLocal;
+    if (gross <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, r1] = pts[i], [x0, r0] = pts[i - 1];
+      if (gross <= x1) return r0 + (r1 - r0) * (gross - x0) / (x1 - x0);
+    }
+    return pts[pts.length - 1][1];
+  }
+  function afterTax(gross) {
+    const T = D.TAX;
+    if (!(gross > 0)) return 0;
+    const payroll = Math.min(gross, T.ssWageBase) * T.ssRate + gross * T.medicareRate
+      + Math.max(0, gross - T.addlMedicareOver) * T.addlMedicareRate;
+    return gross - incomeTax(gross) - payroll - gross * stateLocalRate(gross);
+  }
+
   // Loan inputs: blank/invalid → default, but 0% is a real rate (a family loan, or paying cash).
   function resolveLoanRate(v) {
     const n = Number(v);
@@ -298,19 +329,20 @@
     };
   }
 
-  // Cash flows for one outcome (finish, or leave without a degree). "Borrow everything" model:
-  // the net cost of each year attended is borrowed that year (financing: student loans, then
-  // Parent PLUS, then a private loan) and repaid after leaving school, so school years carry no
-  // income and no out-of-pocket cost — the cost enters only as loan payments afterwards.
+  // Cash flows for one outcome (finish, or leave without a degree). The net cost of each year
+  // attended is financed that year (financing: student loans, then Parent PLUS, then a private
+  // loan or savings). School years carry no income; their only out-of-pocket cost is any part
+  // paid from savings (loan.cash). Loans enter as payments after leaving school.
   // (Not modeled: subsidized loans, which don't accrue interest while in school.)
   //
+  // Earnings on every path are after tax (afterTax), since payments come out of after-tax pay.
   // Everything is in constant (real) dollars:
   //   • Loan payments come from loanPlan as real amounts per repayment year (realPayments):
   //     fixed nominal standard payments deflated by INFLATION; PSLF/RAP payments from the
   //     month-by-month simulation, deflated the same way.
   //   • Living costs: during the school years the HS-only worker pays the same room and board /
   //     living costs as the student (hsLivingCost(y)), out of wages — the student's are financed
-  //     by the loan. After school, neither path deducts living costs (both are gross income), so
+  //     by the loan. After school, neither path deducts living costs, so
   //     living costs only count where they actually differ.
   //   • `forgone` = the HS wages (net of those living costs) given up in each school year; it is
   //     part of the degree's full cost for the verdict.
@@ -401,12 +433,10 @@
     //   moderate — gain ≥ 1× cost ("comfortably exceed": at least doubles the money)
     //   marginal — gain > 0 but less than the cost ("works out, but barely")
     //   negative — NPV ≤ 0
-    // Calibrated on every school × offered program in the dataset (in-state, out-of-state, and
-    // $48–75k aid; 3% discount; capped career growth; default completion risk; anchored salary
-    // curves; in-school loan interest): 4-year median ≈ 2.7× (46% strong). By median: music and
-    // fine arts ~0 (negative/marginal); psychology, social work, English, sociology and biology
-    // marginal; history, education, liberal arts, poli-sci moderate; STEM, business, nursing and
-    // the trades strong.
+    // Across every school × offered program in the dataset (in-state, on campus, each income
+    // bracket's aid, 3% discount, default completion risk, after-tax earnings), Nov 2026: median
+    // multiple 3.8× / 4.2× / 3.9× / 3.2× / 2.0× for <$30k … $110k+ families; 54% strong, 27%
+    // moderate, 11% marginal, 8% negative.
     const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
     if (npv <= 0) verdict = "negative";
@@ -417,7 +447,7 @@
     return {
       series, costRecoveryYear, beatHsYear,
       lifetimeDegree, lifetimeHs, lifetimeInvest: last.investAlt, netRoi,
-      lifetimeEarningsGross: series.reduce((a, s) => a + s.degreeIncome, 0),
+      lifetimeEarnings: series.reduce((a, s) => a + s.degreeIncome, 0), // after tax
       npv, pvCost, npvMultiple, discountRate: discount, verdict, totalRepaidReal,
     };
   }
@@ -426,9 +456,14 @@
   // path (see employmentRate).
   // `mult` is the scenario multiplier: an optimistic/pessimistic outlook describes the person,
   // so it scales earnings on every path, not just the degree (see scenarioMultiplier).
-  function hsAnnual(y, mult = 1) {
+  // hsPay = pre-tax pay while working; hsAnnual = expected pay after tax (tax applies to the pay
+  // of a working year, then the employment rate weights it).
+  function hsPay(y, mult = 1) {
     const c = hsCurve();
-    return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y) * D.EMPLOY_RATE.hs * mult;
+    return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y) * mult;
+  }
+  function hsAnnual(y, mult = 1) {
+    return afterTax(hsPay(y, mult)) * D.EMPLOY_RATE.hs;
   }
 
   // ── Completion risk ────────────────────────────────────────────────────────────────────────
@@ -436,15 +471,16 @@
   // of leaving without a degree. A student who leaves repays what they borrowed for the years
   // attended and earns "some college, no degree" pay: the HS earnings path (by age) scaled by
   // BLS's some-college/HS earnings ratio, with the some-college employment rate.
-  function someCollegeIncome(y, mult = 1) {
-    const c = hsCurve();
-    return salaryAtYear(c.start, c.mid, D.HS_GRAD_GROWTH, y)
-      * D.SOME_COLLEGE_EARNINGS_RATIO * D.EMPLOY_RATE.someCollege * mult;
+  function someCollegePay(y, mult = 1) {
+    return hsPay(y, mult) * D.SOME_COLLEGE_EARNINGS_RATIO;
   }
-  // AGI proxy for a student who left after `years` of school, by repayment year k: their pay
-  // while working (no employment discount — the same basis as the degree path's AGI).
+  function someCollegeIncome(y, mult = 1) {
+    return afterTax(someCollegePay(y, mult)) * D.EMPLOY_RATE.someCollege;
+  }
+  // AGI proxy for a student who left after `years` of school, by repayment year k: their pre-tax
+  // pay while working (no employment discount — the same basis as the degree path's AGI).
   function someCollegeAgi(years, mult) {
-    return (k) => someCollegeIncome(years + k, mult) / D.EMPLOY_RATE.someCollege;
+    return (k) => someCollegePay(years + k, mult);
   }
 
   // Default chance of finishing at one school: its College Scorecard completion rate (within
@@ -578,7 +614,7 @@
     const { salStart, salMid, mult } = salaryProfile(school, program, scenarioMult);
     const empRate = employmentRate(program);
     const degreeAgi = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr);
-    const expectedAnnual = (yr) => degreeAgi(yr) * empRate;
+    const expectedAnnual = (yr) => afterTax(degreeAgi(yr)) * empRate; // after tax, employment-weighted
 
     const pslf = !!opts.pslf;
     // Year-by-year borrowing (net of AOTC in the first AOTC_MAX_YEARS years), accruing interest.
@@ -608,7 +644,7 @@
     const out = summarize({ ...blendPaths([{ p: finishChance, ...finisher }, ...leavers]), yearsCount, discount });
     const completion = completionSummary(finishChance, finishChanceDefault, opts.finishChance, finisher, leavers, yearsCount, discount, "school");
 
-    const monthlyIncomeYr1 = expectedAnnual(0) / 12;
+    const monthlyIncomeYr1 = degreeAgi(0) * empRate / 12; // pre-tax, as debt-to-income ratios use
     const debtBurden = loan.student.monthlyPay / Math.max(1, monthlyIncomeYr1); // student's own loans only
 
     return {
@@ -670,7 +706,7 @@
     const { salStart, salMid, mult } = salaryProfile(univ, program, scenarioMult);
     const empRate = employmentRate(program);
     const degreeAgi = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr);
-    const expectedAnnual = (yr) => degreeAgi(yr) * empRate;
+    const expectedAnnual = (yr) => afterTax(degreeAgi(yr)) * empRate; // after tax, employment-weighted
 
     const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearNet(y));
@@ -735,7 +771,7 @@
     // Synthetic school with combined short name so ResultsView labels read correctly
     const school = { ...univ, short: `${cc.short}→${univ.short}`, _is2plus2: true };
 
-    const monthlyIncomeYr1 = expectedAnnual(0) / 12;
+    const monthlyIncomeYr1 = degreeAgi(0) * empRate / 12; // pre-tax, as debt-to-income ratios use
     const debtBurden = loan.student.monthlyPay / Math.max(1, monthlyIncomeYr1); // student's own loans only
 
     return {
@@ -802,7 +838,8 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
     monthlyPayment, totalLoanInterest, tieredStandardTerm, rapMonthly, simulateRap,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
-    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, hsAnnual, hsCurve, balanceAtRepayment, fundingPlan,
+    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, someCollegePay, hsAnnual, hsPay, hsCurve,
+    afterTax, incomeTax, balanceAtRepayment, fundingPlan,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,
   };

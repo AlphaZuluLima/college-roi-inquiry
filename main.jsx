@@ -293,8 +293,9 @@ function App() {
             <ul>
               <li>Tuition, room/board, aid, retention, graduation: U.S. Dept. of Ed <i>College Scorecard</i>, 2023–24 reporting year</li>
               <li>Earnings by program: BLS <i>Occupational Employment Statistics</i> + College Scorecard graduate earnings</li>
-              <li>Federal loan rate: Federal Student Aid, 2024–25 award year (6.53% direct subsidized)</li>
+              <li>Federal loan rates: Federal Student Aid, 2026–27 (6.52% undergraduate Direct Loans, 9.07% Parent PLUS)</li>
               <li>HS-only baseline: BLS <i>Current Population Survey</i>, median weekly earnings by education, 2024</li>
+              <li>Taxes: earnings on every path are after federal income tax (2026, single filer), Social Security and Medicare, and average state and local income tax (ITEP <i>Who Pays?</i>), since loans are repaid from after-tax pay</li>
               <li>Investment alternative: S&amp;P 500 historical real return, ~7%/yr (1928–2024)</li>
             </ul>
           </div>
@@ -302,7 +303,7 @@ function App() {
             <h4>Caveats</h4>
             <ul>
               <li>All figures are <i>estimates</i>. School-by-program prestige multipliers approximate published earnings spreads but are not exact.</li>
-              <li>Salary curves are real (inflation-adjusted) and assume continuous employment after school.</li>
+              <li>Salary curves are real (inflation-adjusted); each year's pay is weighted by the employment rate for that education level (BLS).</li>
               <li>Schools or programs not in our dataset are filled in by AI and clearly labeled.</li>
               <li>This tool ignores graduate school, qualitative gains, social mobility, and many other factors a real decision should consider.</li>
             </ul>
@@ -344,7 +345,7 @@ function CompareTable({ a, b }) {
     { lbl: "Mid-career salary", val: r => fmt$(r.salMid), better: "higher" },
     { lbl: "Loan paid off", val: r => r.loanPaidOffAge != null ? `Age ${r.loanPaidOffAge}` : "No loan", better: "lower" },
     { lbl: "Chance of finishing", val: r => fmtPct(r.finishChance), better: "higher" },
-    { lbl: "Net lifetime gain (vs HS)", val: r => fmt$(r.netRoi), better: "higher" },
+    { lbl: "Net lifetime gain (vs HS, after tax)", val: r => fmt$(r.netRoi), better: "higher" },
   ];
   function which(row) {
     const get = (r) =>
