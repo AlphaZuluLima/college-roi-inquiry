@@ -350,6 +350,13 @@ for (const [label, args, perYear, total] of [
   check("Savings with completion risk: everyone pays year 1's gap in cash",
     close(sl.series[0].degreeExpense, gapByYear[0]),
     `yr-1 cash (blended) $${Math.round(sl.series[0].degreeExpense)}`);
+
+  // A chosen loan term can shorten the private loan but not stretch it past PRIVATE_LOAN.term.
+  const pTerm = W.ROI_DATA.PRIVATE_LOAN.term;
+  const p25 = C.computeROI({ ...opts, loanTerm: 25 }), p5 = C.computeROI({ ...opts, loanTerm: 5 });
+  check("Private loan: a longer chosen term doesn't stretch it; a shorter one shortens it",
+    by(p25, "private").termYears === pTerm && by(p5, "private").termYears === 5,
+    `chosen 25 → private ${by(p25, "private").termYears} yrs · chosen 5 → ${by(p5, "private").termYears} yrs`);
 }
 
 // Completion risk: results are the probability-weighted average of finishing and leaving.

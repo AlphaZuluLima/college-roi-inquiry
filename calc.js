@@ -505,7 +505,7 @@
   //   • Parent PLUS: 9.07% + 4.228% fee; Tiered Standard only (PLUS loans made from July 2026
   //     can't use RAP, so PSLF never applies), term by the parent's balance; deferred while the
   //     student is enrolled + 6 months
-  //   • private: D.PRIVATE_LOAN rate and term (or the chosen term)
+  //   • private: D.PRIVATE_LOAN rate and term (or a shorter chosen term)
   // All three are the household's cost, so every payment counts in the cash flows.
   // loanRate is the rate for the student's own loans (the "Loan rate" input).
   // gapFunding: how the cost beyond federal loans is paid — "private" (a private loan) or
@@ -515,7 +515,8 @@
     const fund = fundingPlan(costsByYear);
     const col = (k) => fund.years.map(y => y[k]);
     const nominalOf = (b) => b * Math.pow(1 + D.INFLATION, toRepay);
-    const privateTerm = Number(loanTerm) > 0 ? Number(loanTerm) : P.term;
+    // A chosen term can shorten the private loan but not stretch it: the rate is for P.term years.
+    const privateTerm = Number(loanTerm) > 0 ? Math.min(Number(loanTerm), P.term) : P.term;
     const fromSavings = gapFunding === "savings";
     const cash = fromSavings ? col("gap") : col("gap").map(() => 0);
     const cashPaid = cash.reduce((a, v) => a + v, 0);
