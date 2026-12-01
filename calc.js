@@ -434,9 +434,9 @@
     //   marginal — gain > 0 but less than the cost ("works out, but barely")
     //   negative — NPV ≤ 0
     // Across every school × offered program in the dataset (in-state, on campus, each income
-    // bracket's aid, 3% discount, default completion risk, after-tax earnings), Nov 2026: median
-    // multiple 3.8× / 4.2× / 3.9× / 3.2× / 2.0× for <$30k … $110k+ families; 54% strong, 27%
-    // moderate, 11% marginal, 8% negative.
+    // bracket's aid, 3% discount, default completion risk and time to degree, after-tax
+    // earnings), Dec 2026: median multiple 3.4× / 3.8× / 3.5× / 2.8× / 1.8× for <$30k … $110k+
+    // families; 50% strong, 29% moderate, 12% marginal, 9% negative.
     const npvMultiple = pvCost > 0 ? npv / pvCost : (npv > 0 ? Infinity : -Infinity);
     let verdict;
     if (npv <= 0) verdict = "negative";
@@ -489,6 +489,30 @@
     const g = Number(school?.grad_rate);
     return Number.isFinite(g) && g > 0 ? clamp(g, 0, 1) : D.FALLBACK_GRAD_RATE;
   }
+  // Time to degree: that completion rate counts everyone who finishes within 150% of normal
+  // time, so not every finisher takes the normal time. Shares of graduates finishing on time,
+  // 1 year late and 2 years late come from IPEDS (ttd.js: bachelor's within 4/5/6 years, 2-year
+  // schools within 100%/150% of normal time), or the median for the school's type. They apply when
+  // the "Years to complete" choice is the program's normal length; a longer choice is the plan.
+  function timeToDegree(school, program, years) {
+    const normal = Number(program?.typical_years) || 4;
+    if (years !== normal) return { shares: [1], source: "chosen" };
+    const T = window.ROI_TTD;
+    const kind = years >= 4 ? "b" : "a", len = kind === "b" ? 3 : 2;
+    const own = T?.schools?.[school?.id];
+    if (Array.isArray(own) && own.length === len) return { shares: own, source: "school" };
+    const m = T?.median?.[school?.type]?.[kind] ?? T?.pooled?.[kind];
+    return m ? { shares: m, source: "type" } : { shares: [1], source: "none" };
+  }
+  // The finishing path as a blend of finishing on time and late: each extra year is another year
+  // of cost (financed the same way, under the same loan limits; same aid, which is generous, since
+  // many schools limit their own grants to 8 semesters) and starts degree earnings a year later. `onTime` = the on-time path (its loan is the plan shown); pathAt(years) builds the rest.
+  function finisherBlend(ttd, years, onTime, pathAt) {
+    const paths = ttd.shares.map((p, extra) => ({ p, ...(extra ? pathAt(years + extra) : onTime) }));
+    const expectedYears = ttd.shares.reduce((a, p, extra) => a + p * (years + extra), 0);
+    return { finisher: { years, ...blendPaths(paths) }, timeToDegree: { ...ttd, years, expectedYears } };
+  }
+
   // Default chance of finishing a 2+2 path: national share of community-college starters who
   // transfer to a four-year school × share of those transfers who then earn a bachelor's (CCRC).
   function default2plus2FinishChance() {
@@ -636,7 +660,10 @@
       const l = financing(costsFor(years), loanRate, loanTerm, someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS, gapFunding);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
-    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
+    const finishPath = (years, l) => pathFlows({ schoolYears: years, incomeAt: (y, wy) => expectedAnnual(wy), loan: l, hsLivingCost, earnMult: scenarioMult });
+    const { finisher, timeToDegree: ttd } = finisherBlend(timeToDegree(school, program, yearsCount), yearsCount,
+      finishPath(yearsCount, loan),
+      (years) => finishPath(years, financing(costsFor(years), loanRate, loanTerm, degreeAgi, pslf, years + D.LOAN_GRACE_YEARS, gapFunding)));
     const leavers = [
       { p: (1 - finishChance) * earlyShare,       ...leaver(1) },
       { p: (1 - finishChance) * (1 - earlyShare), ...leaver(Math.max(1, Math.round(yearsCount / 2))) },
@@ -666,6 +693,7 @@
       pslf, pslfForgiven: loan.pslfForgiven,
       aotcAnnual, totalAotc,
       repayment: loan.repayment,
+      timeToDegree: ttd,
     };
   }
 
@@ -708,7 +736,8 @@
     const degreeAgi = (yr) => degreeSalaryAtYear(salStart, salMid, program, opts.salaryGrowth, yr);
     const expectedAnnual = (yr) => afterTax(degreeAgi(yr)) * empRate; // after tax, employment-weighted
 
-    const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : univYearly.net - univAotc / 2;
+    // Years past the fourth (finishing late) are at the university, with no AOTC left.
+    const yearNet = (y) => y < 2 ? ccYearly.net - ccAotc / 2 : y < 4 ? univYearly.net - univAotc / 2 : univYearly.net;
     const costsFor = (years) => Array.from({ length: years }, (_, y) => yearNet(y));
     const toRepay = yearsCount + D.LOAN_GRACE_YEARS;
     const loan = financing(costsFor(yearsCount), loanRate, loanTerm, degreeAgi, pslf, toRepay, gapFunding);
@@ -744,7 +773,13 @@
       const l = financing(costsFor(years), loanRate, loanTerm, someCollegeAgi(years, scenarioMult), pslf, years + D.LOAN_GRACE_YEARS, gapFunding);
       return { years, ...pathFlows({ schoolYears: years, incomeAt: (y) => someCollegeIncome(y, scenarioMult), loan: l, hsLivingCost, earnMult: scenarioMult }) };
     };
-    const finisher = { years: yearsCount, ...pathFlows({ schoolYears: yearsCount, incomeAt: (y, wy) => expectedAnnual(wy), loan, hsLivingCost, earnMult: scenarioMult }) };
+    // Time to degree: the transfer university's own split, the same as for starting there (the
+    // direct path), so both are judged alike. Transfer students may well take longer; no source
+    // gives their split by year (NSC reports six-year rates only).
+    const finishPath = (years, l) => pathFlows({ schoolYears: years, incomeAt: (y, wy) => expectedAnnual(wy), loan: l, hsLivingCost, earnMult: scenarioMult });
+    const { finisher, timeToDegree: ttd } = finisherBlend(timeToDegree(univ, program, yearsCount), yearsCount,
+      finishPath(yearsCount, loan),
+      (years) => finishPath(years, financing(costsFor(years), loanRate, loanTerm, degreeAgi, pslf, years + D.LOAN_GRACE_YEARS, gapFunding)));
     const leavers = [
       { p: scale * (1 - pT) * earlyShare,       ...leaver(1) },
       { p: scale * (1 - pT) * (1 - earlyShare), ...leaver(2) },
@@ -795,6 +830,7 @@
       repayment: loan.repayment,
       pslf, pslfForgiven: loan.pslfForgiven,
       aotcAnnual, totalAotc,
+      timeToDegree: ttd,
     };
   }
 
@@ -838,7 +874,7 @@ salary_start = median earnings 1 yr post-grad, salary_mid = ~10 yr post-grad. gr
     monthlyPayment, totalLoanInterest, tieredStandardTerm, rapMonthly, simulateRap,
     getSchool, getProgram, getMultiplier,
     annualCost, projectedSalary, salaryAtYear, degreeSalaryAtYear,
-    defaultFinishChance, default2plus2FinishChance, someCollegeIncome, someCollegePay, hsAnnual, hsPay, hsCurve,
+    defaultFinishChance, default2plus2FinishChance, timeToDegree, someCollegeIncome, someCollegePay, hsAnnual, hsPay, hsCurve,
     afterTax, incomeTax, balanceAtRepayment, fundingPlan,
     computeROI, compute2plus2, fetchUnknownEntity,
     fmt$, fmt$Full, fmtPct,

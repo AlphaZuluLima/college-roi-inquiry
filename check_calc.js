@@ -482,4 +482,57 @@ for (const [living, desc] of [["on-campus", "on campus"], ["with-parents", "with
   check("RAP still uses pre-tax AGI", close(r.repayment.rap.agiNominal / Math.pow(1 + R.INFLATION, 4.5 + 0.5), pay(0)));
 }
 
+// Time to degree (ttd.js, IPEDS): finishers split into on time, 1 and 2 years late. The checks
+// above run without ttd.js (everyone on time); these load it in a second sandbox.
+{
+  const ctx3 = { window: {}, console }; ctx3.window.window = ctx3.window; vm.createContext(ctx3);
+  for (const f of ["data.js", "earnings.js", "ttd.js", "calc.js"])
+    vm.runInContext(fs.readFileSync(path.join(__dirname, f), "utf8").replace(/^const |^let /gm, "var "), ctx3);
+  const T = ctx3.window.ROI_TTD, C3 = ctx3.window.ROI_CALC;
+  const all = [...Object.values(T.schools), ...Object.values(T.median).flatMap(m => [m.b, m.a]), T.pooled.b, T.pooled.a];
+  check("ttd.js: every split is 2 or 3 shares in [0, 1] summing to 1",
+    all.length > 2500 && all.every(s => (s.length === 2 || s.length === 3) && s.every(p => p >= 0 && p <= 1) &&
+      Math.abs(s.reduce((a, p) => a + p, 0) - 1) < 1e-9), `${Object.keys(T.schools).length} schools with their own split`);
+  // GMU, IPEDS DRVGR2023: bachelor's within 4/5/6 years 48/64/69% → 0.696/0.232/0.072.
+  const gmu = C3.getSchool("george-mason-university"), econ = C3.getProgram("economics");
+  const tg = C3.timeToDegree(gmu, econ, 4);
+  check("Time to degree: a school's own IPEDS split (GMU 4/5/6 years)",
+    tg.source === "school" && tg.shares.join() === "0.696,0.232,0.072", tg.shares.join(" / "));
+  check("Time to degree: a chosen longer time is the plan (no split)", C3.timeToDegree(gmu, econ, 5).shares.join() === "1");
+  const assoc = C3.getProgram(W.ROI_DATA.PROGRAMS.find(p => p.typical_years === 2).id);
+  const ta = C3.timeToDegree(gmu, assoc, 2);
+  check("Time to degree: a 2-year program at a 4-year school uses a 2-year median",
+    ta.source === "type" && ta.shares.length === 2, ta.shares.join(" / "));
+  const tx = C3.timeToDegree({ id: "nowhere", type: "Public 4-yr" }, econ, 4);
+  check("Time to degree: a school without IPEDS data uses its type's median", tx.source === "type" && tx.shares.join() === T.median["Public 4-yr"].b.join());
+
+  // The blended result = shares × the results of finishing in 4, 5 and 6 years (NPV is linear in
+  // the flows). 5 and 6 years are "chosen", so they're single paths; 4 years alone comes from
+  // the first sandbox (no ttd.js). The loan shown stays the on-time plan.
+  const opts = { schoolId: "george-mason-university", programId: "economics", residency: "in", living: "on-campus",
+    aid: 0, incomeBracket: 2, loanTerm: "auto", loanRate: 0.0652, finishChance: 1 };
+  const r4 = C3.computeROI({ ...opts, years: 4 }), r5 = C3.computeROI({ ...opts, years: 5 }), r6 = C3.computeROI({ ...opts, years: 6 });
+  const on = C.computeROI({ ...opts, years: 4 });
+  const s = r4.timeToDegree.shares, want = s[0] * on.npv + s[1] * r5.npv + s[2] * r6.npv;
+  check("Time to degree: result = on-time / 5-year / 6-year results weighted by the split",
+    Math.abs(r4.npv - want) < 1 && Math.abs(r4.ifFinish.npv - r4.npv) < 1 &&
+    Math.abs(r4.pvCost - (s[0] * on.pvCost + s[1] * r5.pvCost + s[2] * r6.pvCost)) < 1,
+    `NPV on time $${Math.round(on.npv)}, 5 yr $${Math.round(r5.npv)}, 6 yr $${Math.round(r6.npv)} → $${Math.round(r4.npv)}`);
+  check("Time to degree: loan figures stay the on-time plan",
+    close(r4.principal, on.principal) && close(r4.monthlyPay, on.monthlyPay) && r4.timeToDegree.expectedYears > 4,
+    `expected ${r4.timeToDegree.expectedYears.toFixed(2)} years`);
+  // Late years get no AOTC (4-year limit) and the 5th/6th year's loans are capped at the year-3+
+  // Direct Loan limit: the 5-year path's extra cost = one year's net cost.
+  check("Time to degree: a 5th year costs a full year's net price (no AOTC)",
+    close(r5.netCost - on.netCost, r5.yearly.net), `+$${Math.round(r5.netCost - on.netCost)}`);
+
+  // 2+2: the transfer university's split, the same as starting there; extra years at its price.
+  const cc = W.ROI_DATA.SCHOOLS.find(x => x.type === "Public 2-yr").id;
+  const p2 = { ccId: cc, univId: "george-mason-university", programId: "economics", incomeBracket: 2, finishChance: 1, loanRate: 0.0652 };
+  const a = C3.compute2plus2(p2), b = C.compute2plus2(p2);
+  check("2+2: time to degree uses the transfer university's split and lowers the result",
+    a.timeToDegree.shares.join() === tg.shares.join() && a.npv < b.npv && close(a.principal, b.principal),
+    `NPV $${Math.round(b.npv)} → $${Math.round(a.npv)}`);
+}
+
 process.exit(results.every(Boolean) ? 0 : 1);

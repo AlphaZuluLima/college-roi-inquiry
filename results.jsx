@@ -56,6 +56,12 @@ function VerdictCard({ result }) {
     : `Weighs a ${fmtPct(r.finishChance, 0)} chance of finishing (${src}): ` +
       `if you finish ${r.ifFinish.netRoi >= 0 ? "+" : "−"}${fmt$(Math.abs(r.ifFinish.netRoi))} lifetime` +
       (r.ifLeave ? `; if you leave early ${r.ifLeave.netRoi >= 0 ? "+" : "−"}${fmt$(Math.abs(r.ifLeave.netRoi))}.` : ".");
+  const t = r.timeToDegree;
+  const late = t && t.shares.length > 1 && t.shares[0] < 1
+    ? `Not every graduate finishes on time: ${t.shares.map((p, i) => [p, t.years + i]).filter(([p]) => p >= 0.005).map(([p, y]) => `${fmtPct(p, 0)} in ${y} years`).join(", ")}` +
+      ` (${t.source === "school" ? (r.school._is2plus2 ? `${r.univ.short}'s graduates` : "this school's graduates") : "typical for this type of school"}, IPEDS).` +
+      ` Extra years cost another year of school and start earnings later; the loan figures assume ${t.years} years.`
+    : null;
   return (
     <div className={"verdict v-" + v}>
       <div className="verdict-mark">
@@ -64,6 +70,7 @@ function VerdictCard({ result }) {
         <span className="verdict-line">{txt.line}</span>
         {basis && <span className="verdict-basis">{basis}</span>}
         {odds && <span className="verdict-basis">{odds}</span>}
+        {late && <span className="verdict-basis">{late}</span>}
       </div>
       <div className="verdict-grid">
         <div>

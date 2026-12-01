@@ -10497,6 +10497,7 @@ const SOURCES = {
   tuition:    { src:"U.S. Dept of Ed College Scorecard",              vintage:"2023–24 award year",            released:"Fall 2024",   cadence:"Annual (fall release)" },
   netPrice:   { src:"College Scorecard / IPEDS SFA survey",           vintage:"Scorecard 2025 data year (latest.cost.net_price.*; Title IV recipients only). Grant aid = Scorecard cost of attendance − net price; $110k+: IPEDS SFA 2022–23 grants averaged over all first-time students from $110k+ families, incl. those with no federal aid (fetch_ipeds_aid110.py)", released:"Fetched Nov 2026", cadence:"Annual (fall release)" },
   completion: { src:"College Scorecard completion rates; CCRC/Aspen Tracking Transfer; BLS Education pays", vintage:"Scorecard latest; CCRC Feb 2024; BLS 2024", released:"2024–25", cadence:"Annual" },
+  timeToDegree: { src:"IPEDS Graduation Rates (DRVGR 2023)", vintage:"Fall 2017 bachelor's cohort: within 4/5/6 years; 2-year schools: within 100%/150% of normal time (fetch_ipeds_time_to_degree.py)", released:"2024–25", cadence:"Annual" },
   employment: { src:"BLS CPS, unemployment rate by educational attainment", vintage:"2024 annual average, age 25+", released:"2025", cadence:"Annual" },
   salary:     { src:"BLS OES + College Scorecard earnings",           vintage:"Scorecard 6-yr-after-entry mean earnings (~2023); field-of-study sal2yr post-completion", released:"Field-of-study earnings fetched Nov 2026", cadence:"Annual" },
   loanRate:   { src:"Federal Student Aid",                            vintage:"2026–27 award year",            released:"May 2026",    cadence:"Annual (July 1)" },
@@ -10597,6 +10598,8 @@ const TAX = {
 //   • 2+2 default: CCRC/Aspen "Tracking Transfer" (Feb 2024) — about a third (33%) of
 //     community-college starters transfer to a four-year school; 48% of those earn a bachelor's
 //     within six years of CC entry (16% of all starters).
+//   • Time to degree: ttd.js (fetch_ipeds_time_to_degree.py) — IPEDS shares of graduates
+//     finishing on time, 1 and 2 years late.
 //   • FALLBACK_GRAD_RATE matches the fallback fetch_all_states.py uses when Scorecard has no rate.
 // Where each earnings figure sits on a career, as model year indices (index k = the k-th year
 // after leaving school; for the HS path, k years after age 18). A figure measured "N years after

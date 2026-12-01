@@ -295,6 +295,7 @@ function App() {
               <li>Earnings by program: BLS <i>Occupational Employment Statistics</i> + College Scorecard graduate earnings</li>
               <li>Federal loan rates: Federal Student Aid, 2026–27 (6.52% undergraduate Direct Loans, 9.07% Parent PLUS)</li>
               <li>HS-only baseline: BLS <i>Current Population Survey</i>, median weekly earnings by education, 2024</li>
+              <li>Time to degree: IPEDS <i>Graduation Rates</i> (fall 2017 entrants) — each school's share of graduates finishing in 4, 5 or 6 years (2-year schools: 2 or 3); late finishers pay for the extra years and start work later</li>
               <li>Taxes: earnings on every path are after federal income tax (2026, single filer), Social Security and Medicare, and average state and local income tax (ITEP <i>Who Pays?</i>), since loans are repaid from after-tax pay</li>
               <li>Investment alternative: S&amp;P 500 historical real return, ~7%/yr (1928–2024)</li>
             </ul>
